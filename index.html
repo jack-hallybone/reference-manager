@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- No frame-ancestors: a <meta> CSP can't carry it (only a real HTTP header can), so stating it here would claim protection this tag can't provide. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self' https://doi.org https://api.crossref.org https://api.datacite.org; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#f5f3f0"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#161614"
+    />
+    <meta
+      name="description"
+      content="A lightweight reference manager backed by a .bib file you keep."
+    />
+    <title>Reference Manager</title>
+    <link rel="icon" href="/icons/icon-source.svg" type="image/svg+xml" />
+    <link rel="alternate icon" href="/icons/icon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- Static, not React-rendered: deploy.yml sed-stamps this span before build, which only works on markup that exists before any script touches it. The footer shows it (see releaseVersion.ts), as the PDF annotator's home does. -->
+    <span id="version" hidden>v. dev</span>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,590 @@
+@import "./theme.css";
+
+/* Only the layout theme.css does not model (this app's three-pane shell, its first-run screen and the reference-row grid), plus the footer's tones; shape, colour, controls and typography otherwise come from theme.css. The PDF annotator is the model: panels floating on the canvas, one centred column on the home screen. */
+
+html,
+body {
+  block-size: 100%;
+}
+
+/* The shell owns scrolling per-region; the page itself never scrolls. */
+body {
+  overflow: hidden;
+}
+
+#root {
+  block-size: 100dvh;
+}
+
+/* Three stacked lines (credit, notices, version), centred, as on the PDF annotator's home: under the first-run card, and at the foot of the sidebar. */
+.rm-footer {
+  align-items: center;
+}
+
+/* Sizing is .tap-target's: a standalone link, so the inline exception to SC 2.5.8 does not apply and 12px text needs padding out to a 24px target. */
+.rm-credit {
+  text-decoration-color: rgb(from var(--theme-ink) r g b / 0.24);
+}
+
+/* .tap-target's box, so the version keeps the rhythm of the two links above it without being a target itself. The quietest line in the footer: the muted tone a step lighter, 4.6:1 on --theme-canvas in light mode and more on a panel, still above WCAG's 4.5:1. Scaling muted's own alpha keeps its stronger prefers-contrast override. */
+.rm-version {
+  align-items: center;
+  color: rgb(from var(--theme-ink-muted) r g b / calc(alpha * 0.85));
+  display: inline-flex;
+  min-block-size: var(--theme-control-xs);
+  padding-inline: var(--theme-space-xs);
+}
+
+/* The first-run screen, laid out as the PDF annotator's home: one centred column, the name, a raised card holding the one action, the install card while the browser offers one, then the credits. */
+.rm-home {
+  block-size: 100%;
+  box-sizing: border-box;
+  display: grid;
+  overflow: auto;
+  padding: 2rem var(--theme-space-lg);
+  place-items: center;
+}
+
+.rm-home-card {
+  align-items: center;
+  inline-size: min(92vw, 31rem);
+}
+
+.rm-home-title {
+  align-items: center;
+  display: flex;
+  gap: var(--theme-space-md);
+  margin: 0;
+
+  & img {
+    block-size: 2.5rem;
+    inline-size: 2.5rem;
+  }
+}
+
+.rm-home-action,
+.rm-install-card {
+  box-sizing: border-box;
+  inline-size: 100%;
+}
+
+.rm-home-action {
+  padding: var(--theme-space-sm);
+  text-align: center;
+
+  & > p {
+    padding: 0 var(--theme-space-md) var(--theme-space-sm);
+  }
+}
+
+/* Borderless: the card already frames it, so a border would be a second frame inside the first. */
+.rm-home-open-button {
+  background: none;
+  border-color: transparent;
+  font-size: var(--theme-text-lg);
+  font-weight: var(--theme-weight-medium);
+  gap: var(--theme-space-md);
+  inline-size: 100%;
+  padding: var(--theme-space-lg) var(--theme-space-xl);
+}
+
+.rm-install-card {
+  align-items: center;
+  display: grid;
+  gap: var(--theme-space-lg);
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--theme-space-md);
+}
+
+@media (min-width: 640px) {
+  .rm-install-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+.rm-install-copy {
+  display: grid;
+  gap: var(--theme-space-xs);
+
+  & h2,
+  & p {
+    margin: 0;
+  }
+
+  & h2 {
+    font-size: var(--theme-text-md);
+  }
+
+  & p {
+    color: var(--theme-ink-muted);
+    font-size: var(--theme-text-sm);
+    line-height: 1.45;
+  }
+}
+
+.rm-install-button {
+  border-color: var(--theme-border);
+  font-size: var(--theme-text-md);
+  font-weight: var(--theme-weight-medium);
+  gap: var(--theme-space-sm);
+  padding: var(--theme-space-md);
+}
+
+/* A column, not rows, since a message banner may or may not sit above the panes: they take the rest of the height either way. */
+.rm-app {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+}
+
+/* The three panes float on the canvas as the PDF annotator's raised panels do, the same 12px (space-md) in from the window's edge, and the resize handles are the gutters between them. */
+.rm-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns:
+    var(--rm-col-sidebar, 15rem) var(--theme-space-md) minmax(20rem, 1fr)
+    var(--theme-space-md) var(--rm-col-detail, 22rem);
+  min-block-size: 0;
+  padding: var(--theme-space-md);
+}
+
+/* A screen with nothing to list (see StatusLayout): its card, or the loading line, centred in the space the list and detail panes would fill, as the PDF annotator centres its own blocking card. */
+.rm-status {
+  display: grid;
+  grid-column: 3 / -1;
+  padding: var(--theme-space-xl);
+  place-items: center;
+}
+.rm-status > .panel {
+  align-items: center;
+  box-sizing: border-box;
+  max-inline-size: 32rem;
+  padding: var(--theme-space-xl);
+  text-align: center;
+}
+
+/* Unseen until reached for, then washed as the PDF annotator's sidebar handle is. */
+.rm-pane-resizer {
+  border-radius: var(--theme-radius-pill);
+  cursor: col-resize;
+  touch-action: none;
+}
+.rm-pane-resizer:hover,
+.rm-pane-resizer:active {
+  background: var(--theme-wash-strong);
+}
+
+/* Below this width the three panes stack and scroll, rather than an overlay a person would have no control to dismiss. */
+@media (max-width: 900px) {
+  .rm-body {
+    gap: var(--theme-space-md);
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: min-content;
+    overflow-y: auto;
+  }
+  .rm-pane-resizer {
+    display: none;
+  }
+  .rm-status {
+    grid-column: auto;
+  }
+  .rm-sidebar {
+    max-block-size: 20rem;
+  }
+  .rm-list-region {
+    min-block-size: 20rem;
+  }
+}
+
+/* A grid item's default min-width is its content's, so without this a wide row widens the middle track instead of scrolling, pushing the detail pane off-screen. */
+.rm-sidebar,
+.rm-detail,
+.rm-list-region {
+  min-inline-size: 0;
+}
+
+/* padding: 0, the compound-selector override theme.css's .list.panel also uses: each pane's header band, body and footer pad themselves. */
+.rm-sidebar.panel,
+.rm-list-region.panel,
+.rm-detail.panel {
+  padding: 0;
+}
+
+/* The band across the top of each pane, as the PDF annotator's sidebar has: the library button, the search row, and the detail's Copy and Export. One height for all three, so their rules line up across the window, and each pane's content starts space-sm in from its edge, under the band's first control. */
+.rm-pane-header {
+  align-items: center;
+  border-block-end: 1px solid var(--theme-border);
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--theme-space-sm);
+  min-block-size: 3.25rem;
+  padding: var(--theme-space-xs) var(--theme-space-sm);
+}
+
+/* The header band stays put while the fields under it scroll, so Copy and Export are always in reach, and the Copy menu can open over the fields, which a scrolling pane would clip. */
+.rm-detail {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+/* 13px, as the labels, the list's rows and the sidebar's tags are, under the theme's 15px body text: the fields' inputs and buttons take their font from here. */
+.rm-detail-body {
+  flex: 1;
+  font-size: var(--theme-text-sm);
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: var(--theme-space-md) var(--theme-space-sm);
+}
+/* Nothing selected: the note sits in the middle of the pane. */
+.rm-detail-empty {
+  align-items: center;
+  justify-content: center;
+  padding: var(--theme-space-lg);
+  text-align: center;
+}
+
+/* The library button stays put while the tag tree under it scrolls, and its menu can open past the sidebar's edge, which a scrolling sidebar would clip. */
+.rm-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+.rm-sidebar > .rm-footer {
+  flex-shrink: 0;
+  padding: var(--theme-space-sm);
+}
+/* Compound, to outrank ul.list's padding reset below. */
+.list.rm-tag-tree {
+  flex: 1;
+  min-block-size: 0;
+  padding: var(--theme-space-sm);
+}
+/* Rows as the PDF annotator's menus have them: one size, no separators, and a rounded wash on hover and when selected. */
+.rm-tag-tree > .list-item {
+  border-block-end: 0;
+  border-radius: var(--theme-radius-md);
+  font-size: var(--theme-text-sm);
+  min-block-size: var(--theme-control-sm);
+}
+.rm-tree-icon {
+  color: var(--theme-ink-muted);
+  flex-shrink: 0;
+}
+
+.rm-library,
+.rm-copy {
+  position: relative;
+}
+
+/* The library button fills the sidebar's header band. */
+.rm-library {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+/* Full width, with a long name cut short rather than widening the sidebar. */
+.rm-library-button {
+  font-weight: var(--theme-weight-semibold);
+  inline-size: 100%;
+  justify-content: space-between;
+}
+.rm-library-button .truncate,
+.rm-library-menu .truncate {
+  min-inline-size: 0;
+}
+
+/* Under the button and at least as wide, wider for a long name in a narrow sidebar; the detail panel's Copy menu opens the same way. */
+.rm-library-menu,
+.rm-copy-menu {
+  inline-size: max-content;
+  inset-block-start: calc(100% + var(--theme-space-xs));
+  inset-inline-start: 0;
+  max-inline-size: 20rem;
+  min-inline-size: 100%;
+  position: absolute;
+}
+
+/* Lined up with the tag rows under it. */
+.rm-issues-button {
+  justify-content: flex-start;
+  margin: var(--theme-space-sm) var(--theme-space-sm) 0;
+}
+
+/* Clips the rows to the pane's rounded corners; .rm-list-scroll inside it does the scrolling. */
+.rm-list-region {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+/* theme.css's .list styles the rows, not the <ul> itself, which otherwise keeps the UA's 40px indent and 1em margins: that set the reference rows 40px out of line with their column headers. */
+ul.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Scrolls both ways, carrying the column labels with the rows, so each label stays over its column however far the list scrolls sideways; the labels stay at the top while the rows scroll under them. The scroll padding is the labels' height (a 24px button, the space-xs above and below it, the rule under it), so a row brought into view isn't left under them. */
+.rm-list-scroll {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  scroll-padding-block-start: calc(
+    var(--theme-control-xs) + 2 * var(--theme-space-xs) + 1px
+  );
+}
+
+/* As wide as their columns rather than the pane, so a row's stripe, wash and focus ring run its full length when the list scrolls sideways. */
+.rm-list-header,
+.list.rm-list-rows {
+  min-inline-size: max-content;
+}
+
+/* Not a scroller of its own, as theme.css's .list would make it: .rm-list-scroll scrolls it. */
+.list.rm-list-rows {
+  overflow: visible;
+}
+
+/* One column template for the header and every row, so they line up; widths come from EntryList's resize handles, with fixed fallbacks. */
+.rm-row-grid {
+  display: grid;
+  grid-template-columns:
+    var(--rm-col-author, 10.5rem) var(--rm-col-title, 13rem) var(
+      --rm-col-year,
+      3.5rem
+    )
+    var(--rm-col-added, 8rem) var(--rm-col-updated, 8rem);
+  gap: var(--theme-space-sm);
+  align-items: center;
+}
+
+.rm-col-header {
+  align-items: center;
+  display: flex;
+  min-inline-size: 0;
+  position: relative;
+}
+
+.rm-col-resizer {
+  cursor: col-resize;
+  inline-size: 8px;
+  inset-block: 0;
+  inset-inline-end: -8px;
+  position: absolute;
+  touch-action: none;
+}
+.rm-col-resizer:hover,
+.rm-col-resizer:active {
+  background: var(--theme-accent);
+}
+
+/* theme.css's .input-shell lays its input out in a flex row but never grows it, so it sits at its UA default (~20ch) inside a wider shell — the box looked cut off about halfway across. */
+.input-shell input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+/* The search box takes the corners of the button beside it, as the theme's plain inputs have them, rather than .input-shell's smaller ones, and the 13px of the buttons and rows around it. */
+.rm-pane-header > .input-shell {
+  border-radius: var(--theme-radius-lg);
+  font-size: var(--theme-text-sm);
+}
+
+/* Colour, size and label styling come from .text-muted/.text-xs/.text-label. Plain labels, padded as the rows are so each starts where its column's text does: a pill round each put the label its own padding's width to the right of the column. Stuck to the top of .rm-list-scroll, on the raised panel's own colour so the rows passing under it don't show through. */
+.rm-list-header {
+  background: var(--theme-surface-raised);
+  border-block-end: 1px solid var(--theme-border);
+  inset-block-start: 0;
+  padding: var(--theme-space-xs) var(--theme-space-sm);
+  position: sticky;
+  z-index: 1;
+
+  & button {
+    background: none;
+    border: 0;
+    border-radius: var(--theme-radius-sm);
+    color: inherit;
+    font: inherit;
+    gap: var(--theme-space-2xs);
+    letter-spacing: inherit;
+    min-block-size: var(--theme-control-xs);
+    padding: 0;
+    text-transform: inherit;
+
+    /* Darkened, not veiled: the theme's hover veil would paint a box hugging the bare label. */
+    &:hover {
+      background-image: none;
+      color: var(--theme-ink);
+    }
+  }
+}
+
+/* A subtle zebra stripe to help the eye track a row across wide columns; scoped to the reference rows only (not the sidebar tree or the detail panel's file list, which also compose .list-item), and switched off wherever the theme's own hover/selected wash already applies so those stay the stronger, unambiguous cue. */
+.rm-list-rows
+  > .list-item:nth-child(even):not(:hover):not([aria-selected="true"]) {
+  background: rgb(from var(--theme-ink) r g b / 0.035);
+}
+
+.rm-tree-item {
+  padding-inline-start: calc(
+    var(--rm-tree-depth, 0) * 1.1rem + var(--theme-space-sm)
+  );
+}
+
+.rm-count {
+  color: var(--theme-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A record's fields as rows, each name in a column beside its value, as Zotero's Info pane sets them out (see FieldRows): the detail panel and Add a reference show them alike, and the web importer's popup builds the same rows (its .kv-row). At 13px wherever they're shown, as the detail panel's text is. The name column fits "Howpublished", the longest of BibTeX's own field names; a longer one wraps inside it. */
+.rm-field-grid {
+  --rm-field-name-width: 6.5rem;
+  display: grid;
+  font-size: var(--theme-text-sm);
+  gap: var(--theme-space-xs);
+}
+
+/* Centred, so a name sits level with a one-line value, a button's included (a button's own baseline is its icon's foot, which would set the name low); a box that grows past one line, or an open Rename or DOI editor's box with its buttons under it, keeps its name level with its first line instead. */
+.rm-field-row {
+  align-items: center;
+  display: grid;
+  gap: var(--theme-space-xs) var(--theme-space-sm);
+  grid-template-columns: var(--rm-field-name-width) minmax(0, 1fr);
+}
+.rm-field-row:has(> textarea),
+.rm-field-row:has(> .stack) {
+  align-items: baseline;
+}
+
+/* Muted, as the importer's names are, so the values lead. */
+.rm-field-row > .field-label {
+  color: var(--theme-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Dimmed while its box is disabled (a save in progress), as theme.css dims a .field's name. Only a box that is the row's own control counts: the Citation key and DOI editors keep their Save disabled until there is something to save, which is no save in progress. */
+.rm-field-row:has(> :is(input, select, textarea):disabled) > .field-label {
+  opacity: 0.5;
+}
+
+/* A box sharing its line with a button (Add a field) takes the room the button leaves; where that's under 8rem, the button wraps below it instead of squeezing it. */
+.rm-field-row .row > input {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+}
+
+/* What follows a value (an error, the author's format, a DOI's buttons) stays under it, not under the name, spaced by the row's gap rather than a paragraph's margins. */
+.rm-field-row > :nth-child(n + 3) {
+  grid-column: 2;
+  margin: 0;
+}
+
+/* Too narrow for a name column beside a usable value (large text, a narrow pane): each name above its value instead. */
+.rm-field-grid {
+  container-type: inline-size;
+}
+@container (max-width: 20rem) {
+  .rm-field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rm-field-row > :nth-child(n + 3) {
+    grid-column: 1;
+  }
+}
+
+.rm-tag-chip {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--theme-space-2xs);
+  max-inline-size: 100%;
+
+  & .truncate {
+    min-inline-size: 0;
+  }
+}
+
+/* Width and colour ride --theme-focus-outline; dashed and inset so a drop zone reads differently from a focus ring. */
+.rm-drop-target {
+  outline: var(--theme-focus-outline);
+  outline-style: dashed;
+  outline-offset: -2px;
+}
+
+/* The scrollable body of a dialog whose actions must stay pinned below it (PreviewEditor, IntegrityDialog, BatchImportView). Its scrolling clips at its padding edge, so it pads by the focus outline's reach (2px wide, 2px out) and takes that back as a negative margin; unpadded, a full-width field's ring showed only as bars above and below it. */
+.dialog-scroll {
+  margin: -4px;
+  max-block-size: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+/* A segmented control: the selected tab is a raised surface on a washed track, not a pressed button among plain text. */
+.rm-tabs {
+  background: var(--theme-wash);
+  border-radius: var(--theme-radius-md);
+  display: flex;
+  padding: var(--theme-space-2xs);
+
+  & > button {
+    background: none;
+    border: 0;
+    border-radius: calc(var(--theme-radius-md) - 2px);
+    flex: 1 1 0;
+    font-size: var(--theme-text-xs);
+    font-weight: var(--theme-weight-medium);
+    min-block-size: var(--theme-control-sm);
+    padding: 0 var(--theme-space-sm);
+  }
+
+  & > button[aria-selected="true"] {
+    background: var(--theme-surface);
+    box-shadow: 0 1px 2px rgb(from var(--theme-shadow) r g b / 0.12);
+    font-weight: var(--theme-weight-semibold);
+  }
+}
+
+/* Separated like .list-item rows. */
+.rm-batch-row {
+  border-block-end: 1px solid var(--theme-border);
+  padding-block-end: var(--theme-space-xs);
+}
+.rm-batch-row:last-child {
+  border-block-end: 0;
+}
+
+/* theme.css's .dialog has no height cap, so a long form's confirm button went unreachable on a short viewport. */
+/* A fixed width, since theme.css's .dialog shrinks to its content and "Add a reference" visibly widened between tabs. */
+.dialog {
+  inline-size: min(34rem, 100%);
+  max-block-size: calc(100vh - 2 * var(--theme-space-lg));
+  overflow-y: auto;
+}
+
+/* The reference list's right-click menu and its Copy as submenu (see ReferenceContextMenu): fixed where it opened, at the natural width its viewport clamp measures. */
+.rm-context-menu {
+  inline-size: max-content;
+  min-inline-size: 10.5rem;
+  position: fixed;
+}
+
+/* Copy as's label grows to push its chevron to the edge, so it would sit centred as a button's text does. */
+.rm-context-menu > button {
+  text-align: start;
+}
+
+/* Copy as stays lit while its submenu is open, so the submenu reads as its own. */
+.rm-context-menu > button[aria-expanded="true"] {
+  background: var(--theme-wash);
+}
+
+/* The library menu's links (see LibraryMenu): set as its buttons are, at their line height and not as underlined text, with the same wash on hover and focus. */
+.rm-menu-link {
+  line-height: normal;
+  text-decoration: none;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--theme-wash);
+  }
+}

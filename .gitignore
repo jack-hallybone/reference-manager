@@ -1,0 +1,7 @@
+node_modules/
+dist/
+# Written by every build (scripts/notices.mjs), which ships it with the app
+/public/THIRD-PARTY-NOTICES.md
+dev-dist/
+coverage/
+*.log

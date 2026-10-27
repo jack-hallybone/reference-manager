@@ -1,0 +1,10 @@
+dist
+dev-dist
+bib-core
+package-lock.json
+# Copied in verbatim from its canonical source (see its header comment), so its formatting is not this project's call.
+src/theme.css
+
+# Read-only copies (see each file's header): a copy is never changed here, so this project's formatter must not judge it; only its canonical version changes.
+scripts/secrets-scan.mjs
+scripts/license-check.mjs
