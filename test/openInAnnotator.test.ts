@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FileHandleLike } from "../src/lib/bib-core";
+import type { FileHandleLike } from "../src/lib/bibcore";
 import { annotatorUrl, openInAnnotator } from "../src/lib/openInAnnotator";
 
 const ANNOTATOR = `${location.origin}/pdf-annotator/`;
@@ -28,80 +28,76 @@ describe("annotatorUrl", () => {
 });
 
 describe("openInAnnotator", () => {
-  it("opens the annotator and sends the file once it says it is ready", async () => {
-    const target = fakeWindow("about:blank");
+  function fakeDeps() {
+    const listeners = new Set<(event: MessageEvent) => void>();
+    const deps = {
+      posted: [] as unknown[],
+      opened: [] as string[],
+      closed: 0,
+      openLink(href: string) {
+        deps.opened.push(href);
+      },
+      channel: () => ({
+        addEventListener: (_: string, fn: EventListener) =>
+          listeners.add(fn as (event: MessageEvent) => void),
+        removeEventListener: (_: string, fn: EventListener) =>
+          listeners.delete(fn as (event: MessageEvent) => void),
+        postMessage: (message: unknown) => {
+          deps.posted.push(message);
+        },
+        close: () => {
+          deps.closed += 1;
+        },
+      }),
+      /** A message from the annotator on the channel. */
+      answer(data: unknown) {
+        for (const fn of [...listeners]) fn({ data } as MessageEvent);
+      },
+    };
+    return deps;
+  }
+
+  it("opens the annotator with an id through a link, answers its requests with the handle, and settles once it has the file", async () => {
+    const deps = fakeDeps();
     let settled = false;
-    const done = openInAnnotator(file, ANNOTATOR).then(() => (settled = true));
-
-    expect(target.location.href).toBe(ANNOTATOR);
-    expect(target.postMessage).not.toHaveBeenCalled();
-    answer({ type: "pdf-annotator-ready" });
-    expect(target.postMessage).toHaveBeenCalledTimes(1);
-    const [message, origin] = target.postMessage.mock.calls[0];
-    expect(message).toEqual({
-      type: "pdf-annotator-open",
-      id: expect.any(String),
-      handle: file,
-    });
-    expect(origin).toBe(location.origin);
-
-    // Another file's answer, or one from another origin, isn't this one's.
-    answer({ type: "pdf-annotator-opened", id: "another" });
-    answer(
-      { type: "pdf-annotator-opened", id: message.id },
-      "https://elsewhere.example",
+    const done = openInAnnotator(file, ANNOTATOR, deps).then(
+      () => (settled = true),
     );
+
+    expect(deps.opened).toHaveLength(1);
+    const opened = new URL(deps.opened[0]);
+    expect(`${opened.origin}${opened.pathname}`).toBe(ANNOTATOR);
+    const id = opened.searchParams.get("open");
+    expect(id).toBeTruthy();
+
+    deps.answer({ type: "request", id: "someone-else" });
+    expect(deps.posted).toEqual([]);
+    deps.answer({ type: "request", id });
+    deps.answer({ type: "request", id });
+    expect(deps.posted).toEqual([
+      { type: "handle", id, handle: file },
+      { type: "handle", id, handle: file },
+    ]);
+
+    deps.answer({ type: "opened", id: "someone-else" });
     await Promise.resolve();
     expect(settled).toBe(false);
-
-    answer({ type: "pdf-annotator-opened", id: message.id });
+    deps.answer({ type: "opened", id });
     await done;
-    answer({ type: "pdf-annotator-ready" });
-    expect(target.postMessage).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(true);
+    expect(deps.closed).toBe(1);
   });
 
-  it("sends the file at once to the annotator this app opened before, and brings it forward", async () => {
-    const target = fakeWindow(`${ANNOTATOR}?from=before`);
-    const done = openInAnnotator(file, ANNOTATOR);
-
-    expect(target.location.href).toBe(`${ANNOTATOR}?from=before`);
-    expect(target.focus).toHaveBeenCalled();
-    expect(target.postMessage).toHaveBeenCalledTimes(1);
-    answer({
-      type: "pdf-annotator-opened",
-      id: target.postMessage.mock.calls[0][0].id,
-    });
-    await done;
-  });
-
-  it("gives up, saying to close the annotator, when it doesn't answer", async () => {
+  it("gives up after a while, and stops answering", async () => {
     vi.useFakeTimers();
-    fakeWindow("about:blank");
-    const done = openInAnnotator(file, ANNOTATOR);
-    vi.advanceTimersByTime(15_000);
-    await expect(done).rejects.toThrow(
-      "The PDF annotator didn't answer. Close it, then try again.",
-    );
-  });
-
-  it("says so when the browser blocks the window", async () => {
-    vi.spyOn(window, "open").mockReturnValue(null);
-    await expect(openInAnnotator(file, ANNOTATOR)).rejects.toThrow(
-      "The browser blocked the PDF annotator's window.",
-    );
+    const deps = fakeDeps();
+    const done = openInAnnotator(file, ANNOTATOR, deps);
+    const failed = expect(done).rejects.toThrow(/didn't open the file/);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await failed;
+    expect(deps.closed).toBe(1);
+    const id = new URL(deps.opened[0]).searchParams.get("open");
+    deps.answer({ type: "request", id });
+    expect(deps.posted).toEqual([]);
   });
 });
-
-function fakeWindow(href: string) {
-  const target = {
-    location: { href },
-    focus: vi.fn(),
-    postMessage: vi.fn(),
-  };
-  vi.spyOn(window, "open").mockReturnValue(target as unknown as Window);
-  return target;
-}
-
-function answer(data: unknown, origin = location.origin) {
-  window.dispatchEvent(new MessageEvent("message", { data, origin }));
-}

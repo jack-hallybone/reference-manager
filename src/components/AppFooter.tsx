@@ -1,9 +1,9 @@
 import { RELEASE_VERSION } from "../lib/releaseVersion";
 
-/** The credit, the notices and the version, stacked and centred as on the PDF annotator's home: under the welcome card, and at the foot of the sidebar. */
+/** The credit, the notices and the version, on one centred line: under the home screen's card, and at the foot of Settings. */
 export function AppFooter() {
   return (
-    <footer className="rm-footer stack xxs text-muted">
+    <footer className="rm-footer row xs text-muted">
       <a
         className="rm-credit tap-target text-xs text-muted"
         href="https://jack-hallybone.github.io/"

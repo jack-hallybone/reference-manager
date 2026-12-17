@@ -1,6 +1,6 @@
 // The sidebar's tag tree is built fresh from the current entries every reload, so renaming a tag's prefix (library.ts) needs no separate tree-editing path.
 
-import { TAG_HIERARCHY, tagAncestors } from "./bib-core";
+import { TAG_HIERARCHY, tagAncestors } from "./bibcore";
 import type { ReferenceEntry } from "./entry";
 
 export interface TagNode {

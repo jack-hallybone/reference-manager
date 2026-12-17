@@ -1,4 +1,4 @@
-// citeproc ships no types: these cover exactly the calls src/lib/citationFormat.ts and bib-core/src/csl-engine.mjs make, after the Word add-in's own (word-bibtex-citation-addin/src/types/vendor.d.ts). bibliojson ships real types.
+// citeproc ships no types: these cover exactly the calls src/lib/citationFormat.ts and src/bibcore/csl-engine.mjs make. bibliojson ships real types.
 
 declare module "citeproc" {
   export interface CiteprocSys {

@@ -80,7 +80,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./test/setup.ts"],
     css: false,
-    // Default include would also match bib-core/test/*.test.mjs, which are node:test files with their own runner (bib-core's own `npm test`).
+    // Default include would also match test/bibcore/*.test.mjs, which are node:test files with their own runner (`npm run test:bibcore`).
     include: ["test/**/*.test.{ts,tsx}"],
   },
 });

@@ -1,6 +1,6 @@
-import type { EditableField } from "./bib-core";
+import type { EditableField } from "./bibcore";
 
-/** Type, title, author, journal (or booktitle) and year lead, in that order, in the detail panel and Add a reference alike (see FieldRows), and DOI comes last, after any field of the record's own, where the detail panel's DOI row sits; the rest keep editableFields's own order. This is the canonical version of that order: the web importer holds a read-only copy of the result as its src/meta-edit.mjs DISPLAY_ORDER, so any change here must be copied there by hand. */
+/** Type, title, author, journal (or booktitle) and year lead, in that order, in the detail panel and Add a reference alike (see FieldRows), and DOI comes last, after any field of the record's own, where the detail panel's DOI row sits; the rest keep editableFields's own order. */
 const LEADING_FIELDS = [
   "type",
   "title",

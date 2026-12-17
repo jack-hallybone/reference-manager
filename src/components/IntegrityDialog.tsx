@@ -3,7 +3,7 @@ import type { Library, ImportPreview } from "../lib/library";
 import type { IntegrityIssue, BlockingIssue } from "../lib/integrity";
 import type { ReferenceEntry } from "../lib/entry";
 import { describeError } from "../lib/errors";
-import { safeFileReference } from "../lib/bib-core";
+import { safeFileReference } from "../lib/bibcore";
 import { pickLocalFile } from "../lib/pickLocalFile";
 import { Modal } from "./Modal";
 import { PreviewEditor } from "./PreviewEditor";
@@ -80,7 +80,7 @@ export function IntegrityDialog({
   }
 
   return (
-    <Modal onDismiss={onClose} labelledBy="rm-integrity-title">
+    <Modal onDismiss={onClose} labelledBy="rm-integrity-title" size="wide">
       <h2 id="rm-integrity-title" className="dialog-title">
         Library integrity
       </h2>

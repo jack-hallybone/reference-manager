@@ -1,10 +1,10 @@
-// A minimal in-memory directory satisfying bib-core's DirectoryHandleLike, so Library/FsaBibStore tests exercise the real read/write path without a browser.
+// A minimal in-memory directory satisfying bibcore's DirectoryHandleLike, so Library/FsaBibStore tests exercise the real read/write path without a browser.
 
 import type {
   DirectoryHandleLike,
   FileHandleLike,
   WritableFileStreamLike,
-} from "../src/lib/bib-core";
+} from "../src/lib/bibcore";
 
 // Every write's lastModified, strictly increasing, so two writes in one millisecond still differ, as a real disk's finer clock makes them (see libraryStamp).
 let clock = 0;

@@ -1,10 +1,8 @@
 dist
 dev-dist
-bib-core
+test-results
+playwright-report
 package-lock.json
-# Copied in verbatim from its canonical source (see its header comment), so its formatting is not this project's call.
-src/theme.css
-
-# Read-only copies (see each file's header): a copy is never changed here, so this project's formatter must not judge it; only its canonical version changes.
-scripts/secrets-scan.mjs
-scripts/license-check.mjs
+# The BibTeX core keeps the formatting it was written in.
+src/bibcore
+test/bibcore

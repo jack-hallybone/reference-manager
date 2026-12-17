@@ -9,22 +9,24 @@ import {
 } from "react";
 import { useLibrary } from "./lib/useLibrary";
 import { allTags, buildTagTree, untaggedCount } from "./lib/tags";
-import { compareEntries, type SortKey } from "./lib/entry";
+import { sortEntries, type SortKey } from "./lib/entry";
 import {
-  matchesSearch,
   matchesSelection,
+  searchFilter,
   type Selection,
 } from "./lib/selection";
 import { describeError } from "./lib/errors";
+import type { ReceivedClip } from "./lib/clip";
 import { deleteReferences } from "./lib/referenceActions";
 import { useResizableWidths } from "./lib/useResizableWidths";
-import type { FileHandleLike, FsaBibStore } from "./lib/bib-core";
+import { usePaneVisibility } from "./lib/usePaneVisibility";
+import type { FileHandleLike, FsaBibStore } from "./lib/bibcore";
 import type { ReferenceEntry } from "./lib/entry";
 import { Sidebar } from "./components/Sidebar";
 import { StatusLayout } from "./components/StatusLayout";
 import { EntryList, type SelectMode } from "./components/EntryList";
 import { DetailPanel } from "./components/DetailPanel";
-import { ImportDialog } from "./components/ImportDialog";
+import { ImportDialog, type ImportTargets } from "./components/ImportDialog";
 import { IntegrityDialog } from "./components/IntegrityDialog";
 import { ReferenceContextMenu } from "./components/ReferenceContextMenu";
 import { DeleteReferencesDialog } from "./components/DeleteReferencesDialog";
@@ -43,10 +45,21 @@ export interface ReferenceManagerProps {
     file: FileHandleLike,
     path: string,
   ) => void | Promise<string | void>;
-  /** The library button, at the top of the sidebar on every screen (see LibraryMenu). */
+  /** The library button, at the top of the sidebar on every screen (see LibrarySwitcher). */
   libraryMenu?: ReactNode;
   /** The folder behind `store` no longer resolves; retrying the same handle can't recover, so this is the cue to let the person pick again. Omit to just show the message with no way back. */
   onFolderMissing?: () => void;
+  /** Names this library for what the app remembers per library, such as which tags are collapsed. */
+  libraryId?: string;
+  /** A page's reference the bookmarklet sent (see clip.ts): Add a reference opens on it once the library has loaded, then `onClipTaken` is called. */
+  clip?: ReceivedClip | null;
+  onClipTaken?: () => void;
+  /** The clip's reference was added, to this library or another. */
+  onClipAdded?: () => void;
+  /** This is the tab the bookmarklet opened: it shows only Add a reference, not the library behind it, since the tab closes once the reference is added. */
+  clipOnly?: boolean;
+  /** The other libraries an import can go into, and how to open one; without it, imports go into this library. */
+  importTargets?: Omit<ImportTargets, "activeId">;
 }
 
 /** The reference manager: a folder's library.bib as a browsable, taggable, editable list. */
@@ -55,9 +68,22 @@ export function ReferenceManager({
   onOpen,
   libraryMenu,
   onFolderMissing,
+  libraryId,
+  clip,
+  onClipTaken,
+  onClipAdded,
+  clipOnly = false,
+  importTargets,
 }: ReferenceManagerProps) {
-  const { library, status, entries, issues, blocking, error } =
-    useLibrary(store);
+  const {
+    library,
+    status,
+    entries,
+    issues,
+    blocking,
+    error,
+    wordSourcesError,
+  } = useLibrary(store);
 
   const [selection, setSelection] = useState<Selection>({ kind: "all" });
   const [search, setSearch] = useState("");
@@ -68,9 +94,14 @@ export function ReferenceManager({
   );
   // Where a Shift-click range starts: the row last clicked without Shift.
   const [anchorCitekey, setAnchorCitekey] = useState<string | null>(null);
+  /** In the bookmarklet's tab: what became of the clip, once its dialog has closed; "full" once the person asked for the library itself. */
+  const [clipOutcome, setClipOutcome] = useState<
+    null | "added" | "cancelled" | "full"
+  >(null);
   const [importState, setImportState] = useState<{
     open: boolean;
     files: File[] | null;
+    clip?: ReceivedClip;
   }>({
     open: false,
     files: null,
@@ -97,10 +128,10 @@ export function ReferenceManager({
     const timers = toastTimers.current;
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, []);
-  const { widths: paneWidths, startDrag: startPaneDrag } = useResizableWidths(
-    { sidebar: 240, detail: 352 },
-    { min: 160, max: 560 },
-  );
+  const { widths: paneWidths, handleProps: paneHandleProps } =
+    useResizableWidths({ sidebar: 240, detail: 352 }, { min: 160, max: 560 });
+
+  const panes = usePaneVisibility();
 
   const pushMessage = useCallback((text: string, tone: MessageTone) => {
     const id = nextMessageId.current++;
@@ -118,19 +149,37 @@ export function ReferenceManager({
     setMessages((current) => current.filter((message) => message.id !== id));
   }, []);
 
+  // A clip opens Add a reference once there's a library to add it to.
+  const takenClip = useRef<ReceivedClip | null>(null);
+  useEffect(() => {
+    // Once only, even if a reload passes through another status and back.
+    if (!clip || status !== "ready" || takenClip.current === clip) return;
+    takenClip.current = clip;
+    // Handing an outside event (the bookmarklet's message) to the dialog, once.
+    setImportState({ open: true, files: null, clip });
+    onClipTaken?.();
+  }, [clip, status, onClipTaken]);
+
+  // Said once each time it starts failing, not on every reload while it still does.
+  useEffect(() => {
+    if (wordSourcesError) pushMessage(wordSourcesError, "warning");
+  }, [wordSourcesError, pushMessage]);
+
   const tagTree = useMemo(() => buildTagTree(entries), [entries]);
   const untagged = useMemo(() => untaggedCount(entries), [entries]);
   const knownTags = useMemo(() => allTags(entries), [entries]);
 
+  // Sorted apart from the filter, so typing a search or picking a tag filters the sorted list without sorting it again.
+  const sortedEntries = useMemo(
+    () => sortEntries(entries, sortKey, sortAscending),
+    [entries, sortKey, sortAscending],
+  );
   const visibleEntries = useMemo(() => {
-    const filtered = entries.filter(
-      (e) => matchesSelection(e, selection) && matchesSearch(e, search),
+    const matches = searchFilter(search);
+    return sortedEntries.filter(
+      (e) => matchesSelection(e, selection) && matches(e),
     );
-    const direction = sortAscending ? 1 : -1;
-    return [...filtered].sort(
-      (a, b) => compareEntries(a, b, sortKey) * direction,
-    );
-  }, [entries, selection, search, sortKey, sortAscending]);
+  }, [sortedEntries, selection, search]);
 
   // From all entries, not just visible ones: a row a search hides stays selected.
   const selectedEntries = entries.filter((e) =>
@@ -138,10 +187,10 @@ export function ReferenceManager({
   );
   // In library order, as selectedEntries are, so the menu copies and exports exactly what the detail panel would.
   const menuEntries = contextMenu
-    ? entries.filter((e) => contextMenu.citekeys.includes(e.citekey))
+    ? entriesNamed(entries, contextMenu.citekeys)
     : [];
   const deletingEntries = deleting
-    ? entries.filter((e) => deleting.citekeys.includes(e.citekey))
+    ? entriesNamed(entries, deleting.citekeys)
     : [];
 
   function handleSort(key: SortKey) {
@@ -258,11 +307,36 @@ export function ReferenceManager({
     message?: string,
     warning?: string | null,
   ) {
+    if (importState.clip && citekeys.length) {
+      onClipAdded?.();
+      setClipOutcome((o) => (o === "full" ? o : "added"));
+    }
     setImportState({ open: false, files: null });
     setSelectedCitekeys(new Set(citekeys));
     setAnchorCitekey(citekeys.at(-1) ?? null);
     pushMessage(
       message ?? `Added @${citekeys[0]}.`,
+      citekeys.length ? "success" : "warning",
+    );
+    if (warning) pushMessage(warning, "warning");
+  }
+
+  /** Closes the import dialog and says where the references went, selecting nothing, since they're not in this library. */
+  function handleImportedElsewhere(
+    libraryName: string,
+    citekeys: string[],
+    message?: string,
+    warning?: string | null,
+  ) {
+    if (importState.clip && citekeys.length) {
+      onClipAdded?.();
+      setClipOutcome((o) => (o === "full" ? o : "added"));
+    }
+    setImportState({ open: false, files: null });
+    pushMessage(
+      message
+        ? `${libraryName}: ${message}`
+        : `Added @${citekeys[0]} to ${libraryName}.`,
       citekeys.length ? "success" : "warning",
     );
     if (warning) pushMessage(warning, "warning");
@@ -333,11 +407,46 @@ export function ReferenceManager({
     );
   }
 
+  const importDialog = importState.open && (
+    <ImportDialog
+      library={library}
+      initialFiles={importState.files}
+      clip={importState.clip}
+      onClose={() => {
+        if (importState.clip)
+          setClipOutcome((o) => (o === "full" ? o : "cancelled"));
+        setImportState({ open: false, files: null });
+      }}
+      targets={
+        importTargets && libraryId
+          ? { ...importTargets, activeId: libraryId }
+          : undefined
+      }
+      onImported={handleImported}
+      onImportedElsewhere={handleImportedElsewhere}
+      onViewExisting={viewExisting}
+    />
+  );
+
+  if (clipOnly && clipOutcome !== "full") {
+    return (
+      <div className="rm-app rm-clip-only">
+        <MessageList messages={messages} onDismiss={dismissMessage} />
+        {importDialog || (
+          <ClipStatus
+            outcome={clipOutcome}
+            onShowLibrary={() => setClipOutcome("full")}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="rm-app">
       <MessageList messages={messages} onDismiss={dismissMessage} />
       <div
-        className="rm-body"
+        className={`rm-body${panes.sidebarHidden ? " rm-hide-sidebar" : ""}${panes.detailHidden ? " rm-hide-detail" : ""}`}
         style={
           {
             "--rm-col-sidebar": `${paneWidths.sidebar}px`,
@@ -356,13 +465,11 @@ export function ReferenceManager({
           onSelect={setSelection}
           onSelectTag={selectTag}
           onDropTag={(citekeys, tag) => void handleDropTag(citekeys, tag)}
+          collapseKey={libraryId && `rm-collapsed-tags:${libraryId}`}
         />
         <div
           className="rm-pane-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          onPointerDown={(e) => startPaneDrag("sidebar", e)}
+          {...paneHandleProps("sidebar", "Resize sidebar")}
         />
         <EntryList
           entries={visibleEntries}
@@ -378,13 +485,14 @@ export function ReferenceManager({
           search={search}
           onSearchChange={setSearch}
           onAddReference={() => setImportState({ open: true, files: null })}
+          sidebarHidden={panes.sidebarHidden}
+          detailHidden={panes.detailHidden}
+          onToggleSidebar={panes.toggleSidebar}
+          onToggleDetail={panes.toggleDetail}
         />
         <div
           className="rm-pane-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize detail panel"
-          onPointerDown={(e) => startPaneDrag("detail", e, true)}
+          {...paneHandleProps("detail", "Resize detail panel", true)}
         />
         <DetailPanel
           entries={selectedEntries}
@@ -411,15 +519,7 @@ export function ReferenceManager({
           }}
         />
       </div>
-      {importState.open && (
-        <ImportDialog
-          library={library}
-          initialFiles={importState.files}
-          onClose={() => setImportState({ open: false, files: null })}
-          onImported={handleImported}
-          onViewExisting={viewExisting}
-        />
-      )}
+      {importDialog}
       {issuesOpen && (
         <IntegrityDialog
           library={library}
@@ -453,6 +553,50 @@ export function ReferenceManager({
           onCancel={() => setDeleting(null)}
           onDelete={(deleteFiles) => void confirmDelete(deleteFiles)}
         />
+      )}
+    </div>
+  );
+}
+
+/** The entries `citekeys` names, in library order: a set, not a search of the list for each, since a selection can be thousands. */
+function entriesNamed(
+  entries: readonly ReferenceEntry[],
+  citekeys: readonly string[],
+): ReferenceEntry[] {
+  const named = new Set(citekeys);
+  return entries.filter((e) => named.has(e.citekey));
+}
+
+/** The bookmarklet's tab, around its Add a reference dialog: waiting for the page's reference, then what became of it. */
+function ClipStatus({
+  outcome,
+  onShowLibrary,
+}: {
+  outcome: null | "added" | "cancelled";
+  onShowLibrary: () => void;
+}) {
+  return (
+    <div className="rm-clip-status panel raised stack" role="status">
+      <p className="text-sm">
+        {outcome === "added"
+          ? "Added. This tab closes in a moment."
+          : outcome === "cancelled"
+            ? "Nothing was added."
+            : "Getting the reference from the page…"}
+      </p>
+      {outcome !== null && (
+        <div className="row xs">
+          <button type="button" className="compact" onClick={onShowLibrary}>
+            Show the library
+          </button>
+          <button
+            type="button"
+            className="compact"
+            onClick={() => window.close()}
+          >
+            Close this tab
+          </button>
+        </div>
       )}
     </div>
   );

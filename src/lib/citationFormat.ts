@@ -1,21 +1,21 @@
 /// <reference types="vite/client" />
-// Formats references for the clipboard with bib-core's citation engine (bib-core/src/csl-engine.mjs), which the Word add-in cites with too: citeproc-js over bibliojson's reading of the BibTeX, with every fix the two apps share, and the CSL files in bib-core/csl, unchanged. Imported only when a reference is copied in a style, since citeproc and bibliojson outweigh the rest of the app.
+// Formats references for the clipboard with bibcore's citation engine (src/bibcore/csl-engine.mjs): citeproc-js over bibliojson's reading of the BibTeX, with its fixes, and the CSL files in bibcore/csl, unchanged. Imported only when a reference is copied in a style, since citeproc and bibliojson outweigh the rest of the app.
 
 import {
   CITEPROC_HTML_TAG,
   createProcessor,
   cslItems,
   parseBibtex,
-} from "../../bib-core/src/csl-engine.mjs";
-import enGB from "../../bib-core/csl/locales-en-GB.xml?raw";
-import enUS from "../../bib-core/csl/locales-en-US.xml?raw";
+} from "../bibcore/csl-engine.mjs";
+import enGB from "../bibcore/csl/locales-en-GB.xml?raw";
+import enUS from "../bibcore/csl/locales-en-US.xml?raw";
 import { CITATION_STYLES, type CitationStyleId } from "./citationStyles";
 
 // citeproc reads en-US's terms beneath any other locale's, so it is asked for too.
 const LOCALES: Record<string, string> = { "en-GB": enGB, "en-US": enUS };
 
 // One chunk per style, fetched the first time it's used.
-const STYLES = import.meta.glob<string>("../../bib-core/csl/*.csl", {
+const STYLES = import.meta.glob<string>("../bibcore/csl/*.csl", {
   query: "?raw",
   import: "default",
 });
@@ -55,7 +55,7 @@ export async function formatReferences(
   bibtex: string,
   style: CitationStyleId,
 ): Promise<FormattedReferences> {
-  const loadStyle = STYLES[`../../bib-core/csl/${style}.csl`];
+  const loadStyle = STYLES[`../bibcore/csl/${style}.csl`];
   const definition = CITATION_STYLES.find(({ id }) => id === style);
   if (!loadStyle || !definition) throw new Error(`No citation style ${style}.`);
   const styleXml = await loadStyle();

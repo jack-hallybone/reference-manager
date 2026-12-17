@@ -13,7 +13,7 @@ import {
   splitNames,
   type BibEntry,
   type FileRef,
-} from "./bib-core";
+} from "./bibcore";
 
 /** Drag payload MIME type for dragging an entry onto a sidebar tag, so a drop handler can tell it apart from an OS file drag ("Files") without guessing. */
 export const CITEKEY_DRAG_TYPE = "application/x-rm-citekey";
@@ -36,12 +36,12 @@ export interface ReferenceEntry {
   tags: string[];
   added: string | null;
   updated: string | null;
-  /** What the search box looks in, lowercased: key, title, author, year, journal or proceedings, DOI, tags and note; built once per load rather than on every keystroke. */
+  /** What the search box looks in, lowercased and without accents (see matchesSearch): key, title, author, year, journal or proceedings, DOI, tags and note; built once per load rather than on every keystroke. */
   searchText: string;
   raw: BibEntry;
 }
 
-/** A field's stored value, decoded like bib-core's registrar reader decodes one: prose may carry TeX escapes (decodeLatex resolves them); the identifiers read here (year, doi) never do. */
+/** A field's stored value, decoded like bibcore's registrar reader decodes one: prose may carry TeX escapes (decodeLatex resolves them); the identifiers read here (year, doi) never do. */
 function decodedField(entry: BibEntry, name: string): string | null {
   const raw = entryField(entry, name);
   if (raw == null) return null;
@@ -86,7 +86,9 @@ export function toReferenceEntry(entry: BibEntry): ReferenceEntry {
       decodedField(entry, "note"),
     ]
       .join(" ")
-      .toLowerCase(),
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/\p{M}/gu, ""),
     raw: entry,
   };
 }
@@ -127,14 +129,34 @@ const KEY_FOR: Record<SortKey, (e: ReferenceEntry) => string> = {
   updated: (e) => e.updated ?? "",
 };
 
+// localeCompare's own order (the default locale, default options), from one collator rather than a lookup on every comparison.
+const collator = new Intl.Collator();
+
 export function compareEntries(
   a: ReferenceEntry,
   b: ReferenceEntry,
   sort: SortKey,
 ): number {
-  const keyed = KEY_FOR[sort](a).localeCompare(KEY_FOR[sort](b));
+  const keyed = collator.compare(KEY_FOR[sort](a), KEY_FOR[sort](b));
   if (keyed !== 0) return keyed;
-  return a.citekey.localeCompare(b.citekey);
+  return collator.compare(a.citekey, b.citekey);
+}
+
+/** `entries` in compareEntries order, reversed when not `ascending`: each entry's key is read once, not on every comparison, which on thousands of entries was most of a sort's time. */
+export function sortEntries(
+  entries: readonly ReferenceEntry[],
+  sort: SortKey,
+  ascending: boolean,
+): ReferenceEntry[] {
+  const direction = ascending ? 1 : -1;
+  return entries
+    .map((entry) => ({ entry, key: KEY_FOR[sort](entry) }))
+    .sort(
+      (a, b) =>
+        (collator.compare(a.key, b.key) ||
+          collator.compare(a.entry.citekey, b.entry.citekey)) * direction,
+    )
+    .map(({ entry }) => entry);
 }
 
 /** The same text a column sorts by, for the list's own typeahead — reuses compareEntries's key so a jump can never disagree with the shown order. A date keeps only its digits, so typing 202610 reaches the first entry shown from October 2026; other text loses its accents, since the sort puts a letter before its accent, so typing o reaches Ó among the o's. */

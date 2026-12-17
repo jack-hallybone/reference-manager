@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeAppend, parseBib } from "../src/lib/bib-core";
+import { computeAppend, parseBib } from "../src/lib/bibcore";
 import {
   compareEntries,
   shortAuthor,

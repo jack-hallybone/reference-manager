@@ -37,7 +37,7 @@ jobs:
         id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      # THE ONE CHECK STEP: typechecks, lints, checks formatting, builds, and runs both the vitest unit suite and bib-core's own node:test suite - entirely inside the same pinned container compose.yaml and agents use, so it's one environment for everyone, not three.
+      # THE ONE CHECK STEP: typechecks, lints, checks formatting, builds, and runs the vitest unit suite, bibcore's own node:test suite and the Playwright browser tests - entirely inside the same pinned container compose.yaml and agents use, so it's one environment for everyone, not three.
       - name: Verify
         run: docker compose run --rm verify
         env:

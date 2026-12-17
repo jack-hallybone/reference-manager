@@ -1,24 +1,39 @@
 import {
   decodeLatex,
   familyName,
-  shortAuthors,
-  splitNames,
-} from "../lib/bib-core";
+  namesFromInput,
+  yearFromInput,
+} from "../lib/bibcore";
 
-/** Inline help for the author field: the expected form, plus — once something is typed — a live preview computed the same way the Author column itself reads it (see entry.ts's authorFamilies), so a mistake in the name list is visible before saving rather than only showing up later in the list. */
+/** How the author (or editor) box will be read, in one short line: the number of people and their surnames, read the way the save will read them (namesFromInput), so a list split in the wrong place shows before it's saved. Empty, it gives an example instead. */
 export function AuthorFieldHelp({ id, value }: { id: string; value: string }) {
-  const trimmed = value.trim();
-  const families = splitNames(value).map((name) =>
-    decodeLatex(familyName(name)),
+  const names = namesFromInput(value);
+  if (names.length === 0) {
+    return (
+      <p id={id} className="text-xs text-muted">
+        e.g. Smith, John; Doe, Jane
+      </p>
+    );
+  }
+  const families = names.map((name) =>
+    name === "others" ? "et al." : decodeLatex(familyName(name)),
   );
-  const short = shortAuthors(families) || "No author";
-  const parsed =
-    families.length > 1 ? ` — parsed as ${families.join(", ")}` : "";
-
+  const count = names.filter((name) => name !== "others").length;
   return (
     <p id={id} className="text-xs text-muted">
-      Format: Surname, Given and Surname, Given.
-      {trimmed && ` Shows as “${short}”${parsed}.`}
+      {count === 1 ? "1 person" : `${count} people`}: {families.join(", ")}
+    </p>
+  );
+}
+
+/** The year a typed or pasted date saves as, shown only when the box holds more than the year itself. */
+export function YearFieldHelp({ id, value }: { id: string; value: string }) {
+  const trimmed = value.trim();
+  const year = yearFromInput(trimmed);
+  if (!year || year === trimmed) return null;
+  return (
+    <p id={id} className="text-xs text-muted">
+      Saves as {year}
     </p>
   );
 }

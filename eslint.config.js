@@ -5,8 +5,6 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import prettier from "eslint-config-prettier";
 
 export default tseslint.config(
-  // Read-only copies (see each file's header): a copy is never changed here, so this project's lint rules must not judge it; only its canonical version changes.
-  { ignores: ["scripts/secrets-scan.mjs", "scripts/license-check.mjs"] },
   { ignores: ["dist", "dev-dist", "coverage"] },
   {
     files: ["**/*.{ts,tsx}"],
@@ -43,8 +41,8 @@ export default tseslint.config(
     },
   },
   {
-    // The canonical shared library: plain JS, no bundler, so only the browser/Node host globals it actually calls need declaring.
-    files: ["bib-core/**/*.mjs"],
+    // The BibTeX core and its node:test suite: plain JS, so only the browser/Node host globals it actually calls need declaring.
+    files: ["src/bibcore/**/*.mjs", "test/bibcore/**/*.mjs"],
     extends: [js.configs.recommended],
     languageOptions: {
       ecmaVersion: 2022,

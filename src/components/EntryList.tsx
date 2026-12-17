@@ -1,10 +1,21 @@
 import {
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
 } from "react";
-import { ChevronDown, ChevronUp, Plus, Search, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import {
   CITEKEY_DRAG_TYPE,
   shortAuthor,
@@ -13,6 +24,7 @@ import {
   type SortKey,
 } from "../lib/entry";
 import { useResizableWidths } from "../lib/useResizableWidths";
+import { useRowWindow } from "../lib/useRowWindow";
 
 /** How a click changes the selection: plain replaces it, Ctrl/Cmd toggles the row, Shift selects a range. */
 export type SelectMode = "replace" | "toggle" | "range";
@@ -40,6 +52,11 @@ interface EntryListProps {
   search: string;
   onSearchChange: (value: string) => void;
   onAddReference: () => void;
+  /** Whether the tag sidebar and the detail panel are hidden, and the buttons at either end of this pane's header that hide and show them. */
+  sidebarHidden: boolean;
+  detailHidden: boolean;
+  onToggleSidebar: () => void;
+  onToggleDetail: () => void;
 }
 
 function selectModeOf(e: {
@@ -88,13 +105,44 @@ export function EntryList({
   search,
   onSearchChange,
   onAddReference,
+  sidebarHidden,
+  detailHidden,
+  onToggleSidebar,
+  onToggleDetail,
 }: EntryListProps) {
   const [dragActive, setDragActive] = useState(false);
-  const { widths, startDrag } = useResizableWidths(DEFAULT_COLUMN_WIDTHS, {
+  const { widths, handleProps } = useResizableWidths(DEFAULT_COLUMN_WIDTHS, {
     min: 48,
     max: 480,
   });
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
+  // Only the rows on screen are drawn (see useRowWindow).
+  const {
+    scrollerRef,
+    listRef,
+    start,
+    end,
+    paddingTop,
+    paddingBottom,
+    reveal,
+  } = useRowWindow(entries.length);
+  const drawn = entries.slice(start, end);
+  // The row Tab lands on, among those drawn: the last one focused, else the first selected row, else the first row. Every other row is reached with the arrow keys, so the list is one tab stop however long it is (the listbox pattern's roving tabindex).
+  const [focusedCitekey, setFocusedCitekey] = useState<string | null>(null);
+  const tabStopCitekey =
+    drawn.find((entry) => entry.citekey === focusedCitekey)?.citekey ??
+    drawn.find((entry) => selectedCitekeys.has(entry.citekey))?.citekey ??
+    drawn[0]?.citekey;
+  // A row to focus once it's drawn: the arrow keys and typeahead can reach one that's scrolled out of the window.
+  const pendingFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const citekey = pendingFocus.current;
+    const row = citekey && itemRefs.current.get(citekey);
+    if (!row) return;
+    pendingFocus.current = null;
+    row.focus();
+    row.scrollIntoView({ block: "nearest" });
+  });
   // A short-lived buffer of what's been typed so far, e.g. "fie" -> "Field"; resets after TYPEAHEAD_RESET_MS of no further input.
   const typeahead = useRef({ buffer: "", timer: 0 });
 
@@ -106,6 +154,33 @@ export function EntryList({
     "--rm-col-updated": `${widths.updated}px`,
   } as CSSProperties;
 
+  /** Up, Down, Home and End move to a row and select it, as a click would; with Shift they extend the selection from the anchor, as a Shift-click does. */
+  function handleArrowKey(e: KeyboardEvent<HTMLLIElement>, index: number) {
+    const target =
+      e.key === "ArrowDown"
+        ? Math.min(index + 1, entries.length - 1)
+        : e.key === "ArrowUp"
+          ? Math.max(index - 1, 0)
+          : e.key === "Home"
+            ? 0
+            : entries.length - 1;
+    e.preventDefault();
+    const citekey = entries[target].citekey;
+    onSelect(citekey, e.shiftKey ? "range" : "replace");
+    focusRow(target);
+  }
+
+  /** Focuses row `index` and scrolls it into view, drawing it first if it's outside the window. */
+  function focusRow(index: number) {
+    const citekey = entries[index].citekey;
+    pendingFocus.current = citekey;
+    if (!reveal(index)) return;
+    pendingFocus.current = null;
+    const row = itemRefs.current.get(citekey);
+    row?.focus();
+    row?.scrollIntoView({ block: "nearest" });
+  }
+
   function handleTypeahead(e: KeyboardEvent<HTMLUListElement>) {
     if (!TYPEAHEAD_CHAR.test(e.key) || e.ctrlKey || e.metaKey || e.altKey)
       return;
@@ -115,14 +190,12 @@ export function EntryList({
     state.timer = window.setTimeout(() => {
       state.buffer = "";
     }, TYPEAHEAD_RESET_MS);
-    const match = entries.find((entry) =>
+    const index = entries.findIndex((entry) =>
       sortKeyText(entry, sortKey).startsWith(state.buffer),
     );
-    if (!match) return;
-    onSelect(match.citekey, "replace");
-    const row = itemRefs.current.get(match.citekey);
-    row?.focus();
-    row?.scrollIntoView({ block: "nearest" });
+    if (index === -1) return;
+    onSelect(entries[index].citekey, "replace");
+    focusRow(index);
   }
 
   return (
@@ -145,6 +218,20 @@ export function EntryList({
       }}
     >
       <div className="rm-pane-header">
+        <button
+          type="button"
+          className="icon-button ghost sm"
+          aria-label={sidebarHidden ? "Show tags" : "Hide tags"}
+          title={sidebarHidden ? "Show tags" : "Hide tags"}
+          aria-pressed={!sidebarHidden}
+          onClick={onToggleSidebar}
+        >
+          {sidebarHidden ? (
+            <PanelLeftOpen size={16} aria-hidden="true" />
+          ) : (
+            <PanelLeftClose size={16} aria-hidden="true" />
+          )}
+        </button>
         <div className="input-shell grow" style={{ maxWidth: "24rem" }}>
           <Search size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
           <input
@@ -169,20 +256,44 @@ export function EntryList({
         <button
           type="button"
           className="primary compact"
+          aria-label="Add reference"
+          title="Add reference"
           onClick={onAddReference}
         >
-          <Plus size={14} aria-hidden="true" /> Add reference
+          <Plus size={14} aria-hidden="true" />{" "}
+          <span className="rm-add-label">Add reference</span>
+        </button>
+        <span className="grow" />
+        <button
+          type="button"
+          className="icon-button ghost sm"
+          aria-label={detailHidden ? "Show details" : "Hide details"}
+          title={detailHidden ? "Show details" : "Hide details"}
+          aria-pressed={!detailHidden}
+          onClick={onToggleDetail}
+        >
+          {detailHidden ? (
+            <PanelRightOpen size={16} aria-hidden="true" />
+          ) : (
+            <PanelRightClose size={16} aria-hidden="true" />
+          )}
         </button>
       </div>
       {/* One scroller for the column labels and the rows, so a list wider than its pane scrolls sideways as one piece. */}
-      <div className="rm-list-scroll">
-        <div
-          className="rm-list-header rm-row-grid text-muted text-xs text-label"
-          role="row"
-        >
+      <div className="rm-list-scroll" ref={scrollerRef}>
+        <div className="rm-list-header rm-row-grid text-muted text-xs text-label">
           {COLUMNS.map((column) => (
             <div key={column.key} className="rm-col-header">
-              <button type="button" onClick={() => onSort(column.key)}>
+              <button
+                type="button"
+                // The chevron is only a picture, so the sort order is also said in words.
+                aria-label={
+                  sortKey === column.key
+                    ? `${column.label}, sorted ${sortAscending ? "ascending" : "descending"}`
+                    : undefined
+                }
+                onClick={() => onSort(column.key)}
+              >
                 {column.label}
                 {sortKey === column.key &&
                   (sortAscending ? (
@@ -193,10 +304,7 @@ export function EntryList({
               </button>
               <span
                 className="rm-col-resizer"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={`Resize ${column.label} column`}
-                onPointerDown={(e) => startDrag(column.key, e)}
+                {...handleProps(column.key, `Resize ${column.label} column`)}
                 onClick={(e) => e.stopPropagation()}
               />
             </div>
@@ -220,92 +328,122 @@ export function EntryList({
             aria-label="References"
             aria-multiselectable="true"
             onKeyDown={handleTypeahead}
+            ref={listRef}
+            style={{
+              paddingBlockStart: paddingTop,
+              paddingBlockEnd: paddingBottom,
+            }}
           >
-            {entries.map((entry) => (
-              <li
-                key={entry.citekey}
-                ref={(el) => {
-                  if (el) itemRefs.current.set(entry.citekey, el);
-                  else itemRefs.current.delete(entry.citekey);
-                }}
-                role="option"
-                aria-selected={selectedCitekeys.has(entry.citekey)}
-                tabIndex={0}
-                draggable
-                className="list-item rm-row-grid"
-                onClick={(e) => onSelect(entry.citekey, selectModeOf(e))}
-                onDoubleClick={() => onOpen(entry.citekey)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  onContextMenu(
-                    entry.citekey,
-                    e.clientX,
-                    e.clientY,
-                    e.currentTarget,
-                  );
-                }}
-                onDragStart={(e) => {
-                  // A row in a multi-selection carries the whole selection; any other row carries itself.
-                  const keys =
-                    selectedCitekeys.size > 1 &&
-                    selectedCitekeys.has(entry.citekey)
-                      ? [...selectedCitekeys]
-                      : [entry.citekey];
-                  e.dataTransfer.setData(
-                    CITEKEY_DRAG_TYPE,
-                    JSON.stringify(keys),
-                  );
-                  e.dataTransfer.effectAllowed = "copy";
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") onOpen(entry.citekey);
-                  else if (e.key === " ") {
+            {drawn.map((entry, drawnIndex) => {
+              const index = start + drawnIndex;
+              return (
+                <li
+                  key={entry.citekey}
+                  ref={(el) => {
+                    if (el) itemRefs.current.set(entry.citekey, el);
+                    else itemRefs.current.delete(entry.citekey);
+                  }}
+                  role="option"
+                  aria-selected={selectedCitekeys.has(entry.citekey)}
+                  // Undrawn rows aren't in the page, so each says where it sits in the whole list.
+                  aria-posinset={index + 1}
+                  aria-setsize={entries.length}
+                  tabIndex={entry.citekey === tabStopCitekey ? 0 : -1}
+                  onFocus={() => setFocusedCitekey(entry.citekey)}
+                  draggable
+                  className="list-item rm-row-grid"
+                  onClick={(e) => onSelect(entry.citekey, selectModeOf(e))}
+                  onDoubleClick={() => onOpen(entry.citekey)}
+                  onContextMenu={(e) => {
                     e.preventDefault();
-                    onSelect(entry.citekey, selectModeOf(e));
-                  } else if (
-                    e.key === "ContextMenu" ||
-                    (e.key === "F10" && e.shiftKey)
-                  ) {
-                    // Prevented, so the browser doesn't open a second menu of its own; this one opens under the row.
-                    e.preventDefault();
-                    const { left, bottom } =
-                      e.currentTarget.getBoundingClientRect();
-                    onContextMenu(entry.citekey, left, bottom, e.currentTarget);
-                  }
-                }}
-              >
-                <span
-                  className="text-sm truncate"
-                  title={entry.author ?? undefined}
+                    onContextMenu(
+                      entry.citekey,
+                      e.clientX,
+                      e.clientY,
+                      e.currentTarget,
+                    );
+                  }}
+                  onDragStart={(e) => {
+                    // A row in a multi-selection carries the whole selection; any other row carries itself.
+                    const keys =
+                      selectedCitekeys.size > 1 &&
+                      selectedCitekeys.has(entry.citekey)
+                        ? [...selectedCitekeys]
+                        : [entry.citekey];
+                    e.dataTransfer.setData(
+                      CITEKEY_DRAG_TYPE,
+                      JSON.stringify(keys),
+                    );
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") onOpen(entry.citekey);
+                    else if (
+                      ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) &&
+                      !e.ctrlKey &&
+                      !e.metaKey &&
+                      !e.altKey
+                    )
+                      handleArrowKey(e, index);
+                    else if (e.key === " ") {
+                      e.preventDefault();
+                      onSelect(entry.citekey, selectModeOf(e));
+                    } else if (
+                      e.key === "ContextMenu" ||
+                      (e.key === "F10" && e.shiftKey)
+                    ) {
+                      // Prevented, so the browser doesn't open a second menu of its own; this one opens under the row.
+                      e.preventDefault();
+                      const { left, bottom } =
+                        e.currentTarget.getBoundingClientRect();
+                      onContextMenu(
+                        entry.citekey,
+                        left,
+                        bottom,
+                        e.currentTarget,
+                      );
+                    }
+                  }}
                 >
-                  {shortAuthor(entry) || "No author"}
-                </span>
-                <span
-                  className="text-sm truncate"
-                  title={entry.title ?? undefined}
-                >
-                  {entry.title ?? `@${entry.citekey}`}
-                </span>
-                <span
-                  className="text-sm truncate"
-                  title={entry.year ?? undefined}
-                >
-                  {entry.year ?? "—"}
-                </span>
-                <span
-                  className="text-sm truncate"
-                  title={fullTimestamp(entry.added)}
-                >
-                  {formatTimestamp(entry.added)}
-                </span>
-                <span
-                  className="text-sm truncate"
-                  title={fullTimestamp(entry.updated)}
-                >
-                  {formatTimestamp(entry.updated)}
-                </span>
-              </li>
-            ))}
+                  <span
+                    className="text-sm truncate"
+                    title={entry.author ?? undefined}
+                  >
+                    {shortAuthor(entry) || (
+                      <span className="rm-missing">No author</span>
+                    )}
+                  </span>
+                  <span
+                    className="text-sm truncate"
+                    title={entry.title ?? undefined}
+                  >
+                    {entry.title ?? (
+                      <span className="rm-missing">
+                        Untitled · @{entry.citekey}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className="text-sm truncate"
+                    title={entry.year ?? undefined}
+                  >
+                    {entry.year ?? "—"}
+                  </span>
+                  <span
+                    className="text-sm truncate"
+                    title={fullTimestamp(entry.added)}
+                  >
+                    {formatTimestamp(entry.added)}
+                  </span>
+                  <span
+                    className="text-sm truncate"
+                    title={fullTimestamp(entry.updated)}
+                  >
+                    {formatTimestamp(entry.updated)}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
@@ -313,7 +451,7 @@ export function EntryList({
   );
 }
 
-/** "2026-09-16 10:32" — bib-core stores a full local timestamp, not just a date, and added/updated must show it rather than silently dropping it. */
+/** "2026-09-16 10:32" — bibcore stores a full local timestamp, not just a date, and added/updated must show it rather than silently dropping it. */
 function formatTimestamp(timestamp: string | null): string {
   if (!timestamp) return "—";
   const [date, time] = timestamp.split("T");

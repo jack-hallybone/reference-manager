@@ -245,5 +245,7 @@ function enrichmentLabel(source: EnrichmentSource): string {
       return "No DOI; using file name";
     case "manual":
       return "Manual";
+    case "page":
+      return "From the page";
   }
 }

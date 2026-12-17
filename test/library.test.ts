@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { FsaBibStore } from "../src/lib/bib-core";
+import { FsaBibStore } from "../src/lib/bibcore";
 import { Library } from "../src/lib/library";
 import { MemoryDirectoryHandle, installLocks } from "./fsaMock";
 
@@ -96,7 +96,7 @@ describe("Library.reload", () => {
   });
 
   it("surfaces a library with far too many entries as a status, not a throw or a hang", async () => {
-    // A library.bib produced elsewhere with one entry over bib-core's MAX_BIB_ENTRIES (20,000), every entry individually well-formed.
+    // A library.bib produced elsewhere with one entry over bibcore's MAX_BIB_ENTRIES (20,000), every entry individually well-formed.
     const many = Array.from(
       { length: 20_001 },
       (_, i) => `@misc{k${i},title={T}}`,
@@ -731,5 +731,142 @@ describe("Library.removeAll", () => {
     );
     expect(writes.count).toBe(0);
     expect(await dir.text("library.bib")).toBe(before);
+  });
+});
+
+describe("Library.syncFileNames", () => {
+  const NAMED = "Einstein-1905-Zur-Elektrodynamik-bewegter-Korper.pdf";
+
+  function withPdf() {
+    const made = makeLibrary();
+    const files = new MemoryDirectoryHandle("files");
+    files.put("einstein1905.pdf", "%PDF one");
+    made.dir.dirs.set("files", files);
+    return { ...made, files };
+  }
+
+  it("renames an entry's file to author-year-title, linking the copy before the old file goes", async () => {
+    const { dir, library, files } = withPdf();
+    await library.reload();
+
+    const result = await library.syncFileNames("einstein1905");
+
+    expect(result).toEqual({
+      renamed: [{ from: "einstein1905.pdf", to: NAMED }],
+      warning: null,
+    });
+    expect(await files.text(NAMED)).toBe("%PDF one");
+    expect(files.files.has("einstein1905.pdf")).toBe(false);
+    expect(await dir.text("library.bib")).toContain(`file = {files/${NAMED}}`);
+    // Already named: nothing more to do.
+    expect(await library.syncFileNames("einstein1905")).toEqual({
+      renamed: [],
+      warning: null,
+    });
+  });
+
+  it("follows an edit to the title, and leaves the file alone for an edit to anything else", async () => {
+    const { library, files } = withPdf();
+    await library.reload();
+    const entry = () =>
+      library.getSnapshot().entries.find((e) => e.citekey === "einstein1905")!;
+
+    await library.applyEditedFields(
+      "einstein1905",
+      { citekey: "einstein1905", journal: "Annalen der Physik" },
+      ["journal"],
+    );
+    expect(entry().file).toBe("files/einstein1905.pdf");
+
+    const result = await library.applyEditedFields(
+      "einstein1905",
+      { citekey: "einstein1905", title: "On the Electrodynamics" },
+      ["title"],
+    );
+    expect(result?.renamed[0].to).toBe(
+      "Einstein-1905-On-the-Electrodynamics.pdf",
+    );
+    expect(entry().file).toBe("files/Einstein-1905-On-the-Electrodynamics.pdf");
+    expect([...files.files.keys()]).toEqual([
+      "Einstein-1905-On-the-Electrodynamics.pdf",
+    ]);
+  });
+
+  it("numbers a name another entry's file already has, and doesn't rename it back and forth", async () => {
+    const { library, files } = withPdf();
+    files.put(NAMED, "%PDF someone else's");
+    await library.reload();
+
+    const first = await library.syncFileNames("einstein1905");
+    const numbered = NAMED.replace(".pdf", "-1.pdf");
+    expect(first.renamed).toEqual([{ from: "einstein1905.pdf", to: numbered }]);
+    expect(await files.text(NAMED)).toBe("%PDF someone else's");
+    expect((await library.syncFileNames("einstein1905")).renamed).toEqual([]);
+  });
+
+  it("keeps the old name, and removes its copy, when library.bib can't be pointed at the new one", async () => {
+    const { dir, library, files } = withPdf();
+    await library.reload();
+    const transact = library.store.transact.bind(library.store);
+    let calls = 0;
+    library.store.transact = ((...args: Parameters<typeof transact>) => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new Error("disk full"));
+      return transact(...args);
+    }) as typeof transact;
+
+    const result = await library.syncFileNames("einstein1905");
+
+    expect(result.renamed).toEqual([]);
+    expect(result.warning).toMatch(/disk full/);
+    expect([...files.files.keys()]).toEqual(["einstein1905.pdf"]);
+    expect(await dir.text("library.bib")).toContain(
+      "file = {files/einstein1905.pdf}",
+    );
+  });
+});
+
+describe("the Word sources file", () => {
+  it("is written beside library.bib when the library loads, and again after each change", async () => {
+    const { dir, library } = makeLibrary();
+    await library.reload();
+    expect(await dir.text("Sources.xml")).toContain(
+      "<b:Tag>einstein1905</b:Tag>",
+    );
+
+    await library.addTag("notag", "new");
+    await library.applyEditedFields(
+      "notag",
+      { citekey: "notag", title: "Renamed" },
+      ["title"],
+    );
+    expect(await dir.text("Sources.xml")).toContain(
+      "<b:Title>Renamed</b:Title>",
+    );
+    expect(library.getSnapshot().wordSourcesError ?? null).toBeNull();
+  });
+});
+
+describe("sync conflict copies", () => {
+  it("recognises each sync client's copy of library.bib, and nothing else", async () => {
+    const dir = new MemoryDirectoryHandle();
+    const copies = [
+      "library (Jack's conflicted copy 2026-12-09).bib",
+      "library-UNI-LT12345.bib",
+      "library-DESKTOP-4F2K9.bib",
+      "library (1).bib",
+      "library.sync-conflict-20261209-101500-ABCDEFG.bib",
+      "library (conflict 2026-12-09).bib",
+    ];
+    for (const name of [
+      "library.bib",
+      "library.bib.before-save",
+      "references.bib",
+      "Sources.xml",
+      ...copies,
+    ])
+      dir.put(name, "");
+    const found = await new FsaBibStore(dir).conflictCopies();
+    expect([...found].sort()).toEqual([...copies].sort());
   });
 });

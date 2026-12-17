@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, FolderOpen } from "lucide-react";
-import { FsaBibStore } from "./lib/bib-core";
+import { FsaBibStore } from "./lib/bibcore";
 import {
   FIRST_LIBRARY_NAME,
   addLibrary,
@@ -17,15 +16,17 @@ import {
 } from "./lib/directoryAccess";
 import { describeError } from "./lib/errors";
 import { openLibraryFile } from "./lib/openLibraryFile";
-import { PRODUCT_NAME } from "./lib/productName";
 import { ReferenceManager } from "./ReferenceManager";
-import { LibraryMenu } from "./components/LibraryMenu";
+import { Library } from "./lib/library";
+import { LibrarySwitcher } from "./components/LibrarySwitcher";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { HomeScreen } from "./components/HomeScreen";
+import { useClipReceiver } from "./lib/useClipReceiver";
 import {
   LibraryNameDialog,
   RemoveLibraryDialog,
 } from "./components/LibraryDialogs";
 import { StatusLayout } from "./components/StatusLayout";
-import { AppFooter } from "./components/AppFooter";
 
 type Screen =
   | { status: "checking" }
@@ -54,6 +55,8 @@ export function App() {
   const [libraries, setLibraries] = useState<LibraryRecord[]>([]);
   const [screen, setScreen] = useState<Screen>({ status: "checking" });
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { clip, takeClip, clipAdded, isClipTab } = useClipReceiver();
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [installedAsApp, setInstalledAsApp] = useState(isPwaDisplayMode);
@@ -182,127 +185,144 @@ export function App() {
     }
   }
 
-  const dialogs = dialog && (
+  const active = libraries.find((l) => l.id === shownId);
+  const canInstall = Boolean(installPrompt) && !installedAsApp;
+
+  /** Closes Settings first, so a picker or dialog the action opens isn't left behind it. */
+  function fromSettings(action: () => void) {
+    setSettingsOpen(false);
+    action();
+  }
+
+  const dialogs = (
     <>
-      {dialog.kind === "add" && (
-        <LibraryNameDialog
-          title="Name this library"
-          folderName={dialog.handle.name}
-          initialName={dialog.name}
-          confirmLabel="Add library"
-          onCancel={() => setDialog(null)}
-          onConfirm={async (name) => {
-            const library = newLibrary(name, dialog.handle);
-            await adopt(await addLibrary(library), library.id);
-            setDialog(null);
+      {settingsOpen && (
+        <SettingsDialog
+          libraries={libraries.map((library) => ({
+            id: library.id,
+            name: library.name,
+            folderName: library.handle.name,
+          }))}
+          activeId={shownId ?? undefined}
+          onAdd={() => fromSettings(() => void startAdd())}
+          onRename={(id) => {
+            const library = libraries.find((l) => l.id === id);
+            if (library)
+              fromSettings(() => setDialog({ kind: "rename", library }));
           }}
+          onRemove={(id) => {
+            const library = libraries.find((l) => l.id === id);
+            if (library)
+              fromSettings(() => setDialog({ kind: "remove", library }));
+          }}
+          onInstall={canInstall ? () => fromSettings(installApp) : undefined}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
-      {dialog.kind === "rename" && (
-        <LibraryNameDialog
-          title="Rename library"
-          folderName={dialog.library.handle.name}
-          initialName={dialog.library.name}
-          confirmLabel="Save"
-          onCancel={() => setDialog(null)}
-          onConfirm={async (name) => {
-            await adopt(await editLibrary(dialog.library.id, { name }));
-            setDialog(null);
-          }}
-        />
-      )}
-      {dialog.kind === "remove" && (
-        <RemoveLibraryDialog
-          name={dialog.library.name}
-          onCancel={() => setDialog(null)}
-          onConfirm={async () => {
-            await adopt(await removeLibrary(dialog.library.id));
-            setDialog(null);
-          }}
-        />
+      {dialog && (
+        <>
+          {dialog.kind === "add" && (
+            <LibraryNameDialog
+              title="Name this library"
+              folderName={dialog.handle.name}
+              initialName={dialog.name}
+              confirmLabel="Add library"
+              onCancel={() => setDialog(null)}
+              onConfirm={async (name) => {
+                const library = newLibrary(name, dialog.handle);
+                await adopt(await addLibrary(library), library.id);
+                setDialog(null);
+              }}
+            />
+          )}
+          {dialog.kind === "rename" && (
+            <LibraryNameDialog
+              title="Rename library"
+              folderName={dialog.library.handle.name}
+              initialName={dialog.library.name}
+              confirmLabel="Save"
+              onCancel={() => setDialog(null)}
+              onConfirm={async (name) => {
+                await adopt(await editLibrary(dialog.library.id, { name }));
+                setDialog(null);
+              }}
+            />
+          )}
+          {dialog.kind === "remove" && (
+            <RemoveLibraryDialog
+              name={dialog.library.name}
+              onCancel={() => setDialog(null)}
+              onConfirm={async () => {
+                await adopt(await removeLibrary(dialog.library.id));
+                setDialog(null);
+              }}
+            />
+          )}
+        </>
       )}
     </>
   );
 
   if (screen.status === "checking") return null;
 
-  // The first-run screen, laid out as the PDF annotator's home: the name, one card with the one action, the install card while the browser offers one, and the credits.
   if (screen.status === "none") {
     return (
       <>
-        <div className="rm-home">
-          <section
-            className="rm-home-card stack xl"
-            aria-label={`${PRODUCT_NAME} home`}
-          >
-            <h1 className="rm-home-title">
-              <img
-                alt=""
-                src={`${import.meta.env.BASE_URL}icons/icon-source.svg`}
-              />
-              {PRODUCT_NAME}
-            </h1>
-            <div className="panel raised rm-home-action stack">
-              {/* A library's folder is opened through the File System Access API, which Firefox, Safari and phones don't have: said here, rather than as the script error a click would show. */}
-              {"showDirectoryPicker" in window ? (
-                <>
-                  <button
-                    type="button"
-                    className="rm-home-open-button"
-                    onClick={() => void startAdd()}
-                  >
-                    <FolderOpen size={22} aria-hidden="true" /> Choose folder…
-                  </button>
-                  <p className="text-muted text-sm">
-                    The folder that holds, or will hold, your{" "}
-                    <code>library.bib</code> and its <code>files/</code>.
-                  </p>
-                </>
-              ) : (
-                <p>This app needs Chrome or Edge on a computer.</p>
-              )}
-              {screen.error && (
-                <p className="text-sm text-danger">{screen.error}</p>
-              )}
-            </div>
-            {installPrompt && !installedAsApp && (
-              <aside className="panel raised rm-install-card">
-                <div className="rm-install-copy">
-                  <h2>Install as app</h2>
-                  <p>
-                    Open your library in a window of its own, from your desktop
-                    or dock, and use it offline.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="rm-install-button"
-                  onClick={installApp}
-                >
-                  <Download size={18} aria-hidden="true" /> Install
-                </button>
-              </aside>
-            )}
-            <AppFooter />
-          </section>
-        </div>
+        <HomeScreen
+          actionLabel="Choose folder…"
+          hint={
+            <>
+              The folder that holds, or will hold, your <code>library.bib</code>{" "}
+              and its <code>files/</code>.
+            </>
+          }
+          onAction={() => void startAdd()}
+          error={screen.error}
+          onInstall={canInstall ? installApp : undefined}
+        />
         {dialogs}
       </>
     );
   }
 
-  const active = libraries.find((l) => l.id === screen.id);
   const menu = (
-    <LibraryMenu
+    <LibrarySwitcher
       libraries={libraries}
       activeId={screen.id}
       onSwitch={(id) => void switchTo(id)}
-      onAdd={() => void startAdd()}
-      onRename={() => active && setDialog({ kind: "rename", library: active })}
-      onRemove={() => active && setDialog({ kind: "remove", library: active })}
-      onInstall={installPrompt && !installedAsApp ? installApp : undefined}
+      onOpenSettings={() => setSettingsOpen(true)}
     />
   );
+
+  if (screen.status === "needs-permission") {
+    return (
+      <>
+        <HomeScreen
+          top={menu}
+          actionLabel="Allow access…"
+          hint={
+            <>
+              The browser asks again before this app can open{" "}
+              {active ? (
+                <>
+                  <strong>{active.name}</strong> (folder{" "}
+                  <code>{active.handle.name}</code>)
+                </>
+              ) : (
+                "this library"
+              )}
+              .
+            </>
+          }
+          onAction={() =>
+            active && void screenFor(active, true).then(setScreen)
+          }
+          onInstall={canInstall ? installApp : undefined}
+        />
+        {dialogs}
+      </>
+    );
+  }
 
   return (
     <>
@@ -310,53 +330,61 @@ export function App() {
         // Keyed by library, so switching starts the next one afresh: no filter, search, selection or open dialog carries over.
         <ReferenceManager
           key={screen.id}
+          libraryId={screen.id}
+          clip={clip}
+          onClipTaken={takeClip}
+          onClipAdded={clipAdded}
+          clipOnly={isClipTab}
           store={screen.store}
           libraryMenu={menu}
           onOpen={(_entry, file, path) =>
             openLibraryFile(file, path, active?.handle.name)
           }
           onFolderMissing={active && (() => void relink(active))}
+          importTargets={{
+            libraries: libraries.map(({ id, name }) => ({ id, name })),
+            open: (id) => openForImport(libraries, id),
+          }}
         />
       ) : (
         <StatusLayout libraryMenu={menu}>
-          {screen.status === "needs-permission" ? (
-            <div className="panel raised stack">
-              <p className="banner-title">
-                Allow access to this library’s folder
-              </p>
-              <p className="text-sm text-muted">
-                The browser asks again before this app can open it.
-              </p>
-              <button
-                type="button"
-                className="primary"
-                onClick={() =>
-                  active && void screenFor(active, true).then(setScreen)
-                }
-              >
-                <FolderOpen size={14} aria-hidden="true" /> Re-grant access
-              </button>
-            </div>
-          ) : (
-            <div className="panel raised danger stack">
-              <p className="banner-title">The folder picker failed</p>
-              <p className="text-sm">{screen.message}</p>
-              <button
-                type="button"
-                className="primary"
-                onClick={() =>
-                  active && void screenFor(active, true).then(setScreen)
-                }
-              >
-                Back to the library
-              </button>
-            </div>
-          )}
+          <div className="panel raised danger stack">
+            <p className="banner-title">The folder picker failed</p>
+            <p className="text-sm">{screen.message}</p>
+            <button
+              type="button"
+              className="primary"
+              onClick={() =>
+                active && void screenFor(active, true).then(setScreen)
+              }
+            >
+              Back to the library
+            </button>
+          </div>
         </StatusLayout>
       )}
       {dialogs}
     </>
   );
+}
+
+/** Library `id`, opened and loaded for an import into it from the dialog on another library's screen; asks for access to its folder first if needed, from the choice that called this. */
+async function openForImport(
+  libraries: LibraryRecord[],
+  id: string,
+): Promise<Library> {
+  const record = libraries.find((l) => l.id === id);
+  if (!record) throw new Error("That library is no longer listed.");
+  if (!(await verifyPermission(record.handle, true)))
+    throw new Error(
+      `The browser didn’t allow access to ${record.name}’s folder, so nothing can be added to it.`,
+    );
+  const library = new Library(new FsaBibStore(record.handle));
+  await library.reload();
+  const { status, error } = library.getSnapshot();
+  if (status !== "ready")
+    throw new Error(`${record.name} can’t be opened: ${error ?? status}.`);
+  return library;
 }
 
 /** Whether the app runs installed, in its own window, rather than in a browser tab; iOS says so through navigator.standalone instead. */

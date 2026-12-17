@@ -20,5 +20,5 @@
     /* Everything else needed (react, node) is resolved through an explicit import; only an ambient, global-augmenting package like this one needs to be named here. */
     "types": ["wicg-file-system-access"]
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "e2e", "vite.config.ts", "playwright.config.ts"]
 }

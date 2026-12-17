@@ -198,7 +198,7 @@ export function ReferenceContextMenu({
             disabled={!one.file}
             onClick={() => choose(() => onOpenFile(one))}
           >
-            <ExternalLink size={15} aria-hidden="true" />
+            <ExternalLink size={16} aria-hidden="true" />
             Open file
           </button>
         )}
@@ -212,9 +212,9 @@ export function ReferenceContextMenu({
           aria-controls={submenu ? submenuId : undefined}
           onClick={() => setSubmenu({ focus: true })}
         >
-          <Copy size={15} aria-hidden="true" />
+          <Copy size={16} aria-hidden="true" />
           <span className="grow">Copy as</span>
-          <ChevronRight size={15} aria-hidden="true" />
+          <ChevronRight size={16} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -222,7 +222,7 @@ export function ReferenceContextMenu({
           tabIndex={-1}
           onClick={() => choose(() => exportReferences(entries))}
         >
-          <Download size={15} aria-hidden="true" />
+          <Download size={16} aria-hidden="true" />
           Export .bib
         </button>
         <span className="menu-separator" role="separator" />
@@ -238,7 +238,7 @@ export function ReferenceContextMenu({
                 )
               }
             >
-              <Paperclip size={15} aria-hidden="true" />
+              <Paperclip size={16} aria-hidden="true" />
               Attach a file…
             </button>
             {one.doi && (
@@ -257,7 +257,7 @@ export function ReferenceContextMenu({
                   )
                 }
               >
-                <RefreshCw size={15} aria-hidden="true" />
+                <RefreshCw size={16} aria-hidden="true" />
                 Refresh from DOI
               </button>
             )}
@@ -270,7 +270,7 @@ export function ReferenceContextMenu({
           tabIndex={-1}
           onClick={() => choose(onDelete)}
         >
-          <Trash2 size={15} aria-hidden="true" />
+          <Trash2 size={16} aria-hidden="true" />
           {one ? "Delete…" : `Delete ${entries.length} references…`}
         </button>
       </div>

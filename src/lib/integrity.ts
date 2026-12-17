@@ -1,6 +1,6 @@
 // The .bib is the source of truth (see README): an entry names its file, and the folder listing is checked against that claim, never the reverse.
 
-import { fileNameOf } from "./bib-core";
+import { fileNameOf } from "./bibcore";
 import type { ReferenceEntry } from "./entry";
 
 export interface IntegrityIssue {
@@ -25,11 +25,14 @@ export function computeFileIssues(
 ): IntegrityIssue[] {
   const present = new Set(files);
   const issues: IntegrityIssue[] = [];
+  // Every name a link this app can read points at, lowercased: those files are linked, whatever else the text says.
+  const linked = new Set<string>();
 
   for (const entry of entries) {
     for (const { path } of entry.files) {
       const name = fileNameOf(path);
       if (!name) continue; // not a files/<name> reference this project wrote; not ours to flag
+      linked.add(name.toLowerCase());
       if (!present.has(name)) {
         issues.push({
           kind: "missing-file",
@@ -39,9 +42,11 @@ export function computeFileIssues(
       }
     }
   }
-  // Unlinked only when library.bib names the file nowhere, not merely in no link parseFileList reads: the list offers each one for deletion.
+  // Unlinked only when library.bib names the file nowhere, not merely in no link parseFileList reads: the list offers each one for deletion. Searched for only when some file has no readable link, since reading every word of a large library takes far longer than the links do.
+  const unread = files.filter((name) => !linked.has(name.toLowerCase()));
+  if (unread.length === 0) return issues;
   const mentioned = mentionedNames(libraryText);
-  for (const name of files) {
+  for (const name of unread) {
     if (!mentioned.has(name.toLowerCase())) {
       issues.push({ kind: "unlinked-file", file: name });
     }

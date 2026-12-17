@@ -1,5 +1,5 @@
 import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
-import { FsaBibStore } from "../src/lib/bib-core";
+import { FsaBibStore } from "../src/lib/bibcore";
 import { Library } from "../src/lib/library";
 import { MemoryDirectoryHandle, installLocks } from "./fsaMock";
 
@@ -228,7 +228,7 @@ describe("Library duplicate resolution (which existing entry, not just that one 
     });
   });
 
-  it("a title/author/year duplicate also names the existing entry, parsed from bib-core's own reason text", async () => {
+  it("a title/author/year duplicate also names the existing entry, parsed from bibcore's own reason text", async () => {
     const library = makeLibrary();
     await library.reload(); // populates rawEntries, unlike the no-reload case above
     const preview = library.prepareManualImport({

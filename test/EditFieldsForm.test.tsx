@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EditFieldsForm } from "../src/components/EditFieldsForm";
-import type { EntryMeta } from "../src/lib/bib-core";
+import type { EntryMeta } from "../src/lib/bibcore";
 
 const BASE: EntryMeta = {
   citekey: "smith2024",
@@ -67,24 +67,20 @@ describe("EditFieldsForm", () => {
     expect(screen.getByLabelText("Publisher")).toBeInTheDocument();
   });
 
-  it("shows the author field's format hint, and a live preview once something is typed", async () => {
+  it("shows an example for the author field, and how it reads what's typed", async () => {
     const user = userEvent.setup();
     render(
       <EditFieldsForm base={BASE} deriveCitekey={false} onChange={() => {}} />,
     );
     // getByLabelText("Author") above already proves this sits outside the <label>: were it nested inside, the label's accessible name would no longer be exactly "Author".
-    expect(
-      screen.getByText(/Surname, Given and Surname, Given/),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Shows as/)).not.toBeInTheDocument();
+    expect(screen.getByText("e.g. Smith, John; Doe, Jane")).toBeInTheDocument();
 
-    await user.type(
-      screen.getByLabelText("Author"),
-      "Doe, Jane and Roe, Richard",
-    );
-    expect(
-      screen.getByText(/Shows as “Doe and Roe” — parsed as Doe, Roe/),
-    ).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Author"), "Doe, Jane; Roe, Richard");
+    expect(screen.getByText("2 people: Doe, Roe")).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText("Author"));
+    await user.type(screen.getByLabelText("Author"), "Jane Doe, Richard Roe");
+    expect(screen.getByText("2 people: Doe, Roe")).toBeInTheDocument();
   });
 
   it("lists the fields in the detail panel's order, type first, and keeps a type from outside the list", () => {

@@ -1,4 +1,4 @@
-// The app's read model and the only place that turns a UI action into a bib-core write: every mutation reads the CURRENT on-disk text (never a cached snapshot) and reloads after, so a write can't clobber another tool's edit and derived state never drifts from what bib-core wrote.
+// The app's read model and the only place that turns a UI action into a bibcore write: every mutation reads the CURRENT on-disk text (never a cached snapshot) and reloads after, so a write can't clobber another tool's edit and derived state never drifts from what bibcore wrote.
 
 import {
   ENDPOINTS,
@@ -17,12 +17,13 @@ import {
   normalizeDoi,
   parseBib,
   readForeignBib,
-  removeEntry,
+  removeEntries,
   renameEntry,
   safeDisplay,
   safeFileReference,
   suggestedFileBaseName,
   unreadableFileLinks,
+  updateEntries,
   updateEntry,
   type AppendAllResult,
   type BibEntry,
@@ -30,7 +31,7 @@ import {
   type FileRef,
   type ForeignEntry,
   type FsaBibStore,
-} from "./bib-core";
+} from "./bibcore";
 import { toReferenceEntry, type ReferenceEntry } from "./entry";
 import {
   computeFileIssues,
@@ -40,8 +41,11 @@ import {
 } from "./integrity";
 import { describeError } from "./errors";
 import { sniffDoiFromPdf, titleFromFileName } from "./doiSniff";
-import { makeCitekey } from "./bib-core";
+import { makeCitekey } from "./bibcore";
 import { filesAreIdentical } from "./fileHash";
+import { WORD_SOURCES_FILE, toWordSources } from "./wordSources";
+import { doiFromUrl, type PageClip } from "./clip";
+import { applyEdits, checkField } from "./bibcore";
 
 export interface LibrarySnapshot {
   status: "loading" | "ready" | "error" | "missing";
@@ -50,6 +54,8 @@ export interface LibrarySnapshot {
   issues: IntegrityIssue[];
   blocking: BlockingIssue[];
   error: string | null;
+  /** Why the Word sources file (see wordSources) couldn't be written after the latest load, or null. */
+  wordSourcesError?: string | null;
 }
 
 /** True only for fsa-store's "directory itself is gone" error; read off the wrapped DOMException's name, not message text, so wording changes can't break this. */
@@ -80,8 +86,17 @@ const PROTECTED_ON_REFRESH = new Set([
   "modificationdate",
 ]);
 
+/** The fields a file's name is made from (see suggestedFileBaseName): an edit to any of them renames the entry's files to match. */
+const FILE_NAME_FIELDS = ["author", "year", "title"];
+
+/** What renaming an entry's files did: each file moved, and what couldn't be done, which leaves the entry linked to its old, still working, names. */
+export interface FileRenameResult {
+  renamed: { from: string; to: string }[];
+  warning: string | null;
+}
+
 export type EnrichmentSource =
-  "registrar" | "lookup-failed" | "no-doi" | "manual";
+  "registrar" | "lookup-failed" | "no-doi" | "manual" | "page";
 
 export interface ImportDuplicate {
   /** The existing entry it duplicates, or null when that entry can't be identified. */
@@ -124,6 +139,8 @@ export interface BibImportRow {
 export class Library {
   private snapshot: LibrarySnapshot = EMPTY;
   private rawEntries: BibEntry[] = [];
+  /** The latest load's entries, by their text in library.bib. */
+  private readEntries = new Map<string, ReferenceEntry>();
   private readonly listeners = new Set<() => void>();
   /** library.bib's stamp as the latest load read it; null before the first, or when it couldn't be read. */
   private stamp: string | null = null;
@@ -190,7 +207,17 @@ export class Library {
       ]);
       const { entries: parsed } = parseBib(text);
       this.rawEntries = parsed;
-      const entries = parsed.filter((e) => !e.commented).map(toReferenceEntry);
+      // An entry whose text is unchanged since the last load is read as it was then: one save changes an entry or two of what may be thousands.
+      const previous = this.readEntries;
+      this.readEntries = new Map();
+      const entries = parsed
+        .filter((e) => !e.commented)
+        .map((raw) => {
+          const known = previous.get(raw.raw);
+          const entry = known ? { ...known, raw } : toReferenceEntry(raw);
+          this.readEntries.set(raw.raw, entry);
+          return entry;
+        });
       const blocking: BlockingIssue[] = [
         ...conflicts.map((detail: string) => ({
           kind: "conflict-copy" as const,
@@ -213,6 +240,7 @@ export class Library {
         blocking,
         error: null,
       });
+      await this.writeWordSources(parsed);
     } catch (error) {
       this.rawEntries = [];
       this.set({
@@ -221,6 +249,22 @@ export class Library {
         error: describeError(error),
       });
     }
+  }
+
+  /** Rewrites the Word sources file from what was just loaded, so Word's Manage Sources sees every change; a failure is shown, never thrown, since library.bib itself is fine. */
+  private async writeWordSources(entries: readonly BibEntry[]): Promise<void> {
+    let error: string | null = null;
+    try {
+      await this.store.writeDerivedFile(
+        WORD_SOURCES_FILE,
+        toWordSources(entries),
+        [WORD_SOURCES_FILE],
+      );
+    } catch (cause) {
+      error = `Could not update ${WORD_SOURCES_FILE} for Word: ${describeError(cause)}`;
+    }
+    if (error !== (this.snapshot.wordSourcesError ?? null))
+      this.set({ ...this.snapshot, wordSourcesError: error });
   }
 
   /** Run a text transform through the store, then reload from what it actually committed. */
@@ -265,17 +309,19 @@ export class Library {
     edit: (tags: string[]) => string[] | null,
   ): Promise<void> {
     await this.mutate((text) => {
-      let current = text;
-      let changed = false;
-      for (const citekey of citekeys) {
-        const next = edit(currentEntry(current, citekey).tags);
-        if (!next) continue;
-        current = updateEntry(current, citekey, {
-          fields: { keywords: formatKeywords(next) },
-        }).newText;
-        changed = true;
+      const current = currentEntries(text);
+      const edits = [];
+      for (const citekey of new Set(citekeys)) {
+        const next = edit(liveEntryIn(current, citekey).tags);
+        if (next)
+          edits.push({
+            citekey,
+            patch: { fields: { keywords: formatKeywords(next) } },
+          });
       }
-      return { newText: current, changed, citekey: citekeys[0] ?? "" };
+      return edits.length
+        ? updateEntries(text, edits)
+        : { newText: text, changed: false, citekey: citekeys[0] ?? "" };
     });
   }
 
@@ -299,7 +345,19 @@ export class Library {
   // ---- editing ---------------------------------------------------------------
 
   /** Writes the changed fields (and `type`, which needs separate handling) from an EditFieldsForm in a single transaction; given `doi`, only while the entry in `text` still has it. */
+  /** Saves the edited fields, then, when one a file's name is made from changed, renames the entry's files to match (see syncFileNames). */
   async applyEditedFields(
+    citekey: string,
+    meta: EntryMeta,
+    edited: readonly string[],
+    doi?: string,
+  ): Promise<FileRenameResult | null> {
+    await this.writeEditedFields(citekey, meta, edited, doi);
+    if (!edited.some((name) => FILE_NAME_FIELDS.includes(name))) return null;
+    return this.syncFileNames(citekey);
+  }
+
+  private async writeEditedFields(
     citekey: string,
     meta: EntryMeta,
     edited: readonly string[],
@@ -352,23 +410,24 @@ export class Library {
     await this.mutate((text) => {
       // The files each entry links in the text being changed, not the snapshot's, which another tool may have relinked since.
       paths = new Set();
-      let current = text;
+      const current = currentEntries(text);
       for (const citekey of keys) {
-        for (const { path } of currentEntry(current, citekey).files)
+        for (const { path } of liveEntryIn(current, citekey).files)
           paths.add(path);
-        current = removeEntry(current, citekey).newText;
       }
-      return { newText: current, changed: true, citekey: keys[0] };
+      return removeEntries(text, keys);
     });
     if (!alsoDeleteFiles || paths.size === 0) return { fileWarning: null };
     const failed: string[] = [];
+    // mutate() has reloaded, so an entry here is one left in the library, and a file it links is still in use.
+    const sharers = new Map<string, string>();
+    for (const e of this.snapshot.entries)
+      for (const f of e.files)
+        if (!sharers.has(f.path)) sharers.set(f.path, e.citekey);
     for (const path of paths) {
-      // mutate() has reloaded, so a match is an entry left in the library still linking this file.
-      const sharer = this.snapshot.entries.find((e) =>
-        e.files.some((f) => f.path === path),
-      );
+      const sharer = sharers.get(path);
       if (sharer) {
-        failed.push(`${path} (still linked by @${sharer.citekey})`);
+        failed.push(`${path} (still linked by @${sharer})`);
         continue;
       }
       try {
@@ -435,6 +494,62 @@ export class Library {
       ...files,
       { path: reference, description: "", type: "" },
     ]);
+  }
+
+  /**
+   * Renames the entry's files to the author-year-title names they'd get now (see expectedFileNames), the primary first. Each file is copied to its new name and verified byte for byte before library.bib is pointed at it, and the old one is deleted only once library.bib no longer names it, so a failure at any step leaves every link working. Never throws: what it couldn't do comes back as a warning.
+   */
+  async syncFileNames(citekey: string): Promise<FileRenameResult> {
+    const renamed: { from: string; to: string }[] = [];
+    const copies = new Map<string, string>();
+    try {
+      const entry = entryForFileEdit(await this.store.readLibrary(), citekey);
+      const wanted = expectedFileNames(entry);
+      const taken = new Set(this.snapshot.files.map((n) => n.toLowerCase()));
+      for (const [i, file] of entry.files.entries()) {
+        const name = fileNameOf(file.path);
+        const want = wanted[i];
+        if (!name || !want || hasExpectedName(name, want)) continue;
+        const handle = await this.store.fileHandle(file.path);
+        // A missing file is the Issues list's to resolve; nothing to copy.
+        if (!handle) continue;
+        const target = freeName(want, taken);
+        taken.add(target.toLowerCase());
+        const reference = await this.store.importFile(
+          await handle.getFile(),
+          target,
+        );
+        copies.set(file.path, reference);
+        renamed.push({ from: name, to: target });
+      }
+      if (copies.size === 0) return { renamed, warning: null };
+      await this.editFiles(citekey, (files) =>
+        files.map((f) => {
+          const to = copies.get(f.path);
+          return to ? { ...f, path: to } : f;
+        }),
+      );
+    } catch (error) {
+      // Nothing links the copies yet (or the link failed): take them away again.
+      for (const reference of copies.values()) {
+        await this.removeUnnamedFile(reference).catch(() => false);
+      }
+      await this.reload();
+      return {
+        renamed: [],
+        warning: `Could not rename the file to match: ${describeError(error)}`,
+      };
+    }
+    let warning: string | null = null;
+    for (const old of copies.keys()) {
+      try {
+        await this.removeUnnamedFile(old);
+      } catch (error) {
+        warning = `Renamed, but could not delete the old ${fileNameOf(old) ?? old}: ${describeError(error)}`;
+      }
+    }
+    await this.reload();
+    return { renamed, warning };
   }
 
   /** Removes one linked file reference from an entry; the file itself stays in files/ until cleaned up (see IntegrityDialog). */
@@ -536,7 +651,7 @@ export class Library {
     return changed;
   }
 
-  /** Whether `meta` duplicates a loaded entry (by DOI, or bib-core's title, author and year fingerprint), and which one; PreviewEditor re-checks it on every edit. */
+  /** Whether `meta` duplicates a loaded entry (by DOI, or bibcore's title, author and year fingerprint), and which one; PreviewEditor re-checks it on every edit. */
   duplicateOf(meta: EntryMeta): ImportDuplicate | null {
     const index = indexEntries(this.rawEntries);
     const result = isDuplicate(meta, index);
@@ -548,7 +663,7 @@ export class Library {
     };
   }
 
-  /** The entry a duplicate result means: by DOI, or else the key bib-core's isDuplicate names after "already present as", read from its reason rather than re-deriving its fingerprint. */
+  /** The entry a duplicate result means: by DOI, or else the key bibcore's isDuplicate names after "already present as", read from its reason rather than re-deriving its fingerprint. */
   private findMetaDuplicateCitekey(
     meta: EntryMeta,
     reason: string,
@@ -622,6 +737,49 @@ export class Library {
     meta.citekey = makeCitekeyFor(meta);
     const duplicate =
       this.duplicateOf(meta) ?? (await this.findIdenticalFile(file));
+    return { meta, enrichment, duplicate };
+  }
+
+  /** A preview of what the bookmarklet read from a page (see clip.ts), with the PDF it brought if any: the registrar's record when there's a DOI (the page's, else one read from the PDF), otherwise what the page itself says. Every value from the page goes through the same checks as a typed one, and a value that fails is left out rather than refusing the rest. */
+  async prepareClipImport(
+    clip: PageClip,
+    file: File | null,
+    sniff: (file: File) => Promise<string | null> = sniffDoiFromPdf,
+  ): Promise<ImportPreview> {
+    const doi =
+      normalizeDoi(clip.doi) ??
+      normalizeDoi(doiFromUrl(clip.url)) ??
+      (file && isPdf(file) ? await sniff(file) : null);
+    // The page's own address, unless it's only the PDF, which a reference's url shouldn't point at.
+    const url = clip.isPdf ? null : clip.url;
+    let meta: EntryMeta | null = null;
+    let enrichment: EnrichmentSource = doi ? "lookup-failed" : "page";
+    if (doi) {
+      const registrarMeta = await this.fetchRegistrar(doi);
+      if (registrarMeta) {
+        meta = { ...registrarMeta, doi, citekey: "" };
+        if (!meta.url && url) meta.url = url;
+        enrichment = "registrar";
+      }
+    }
+    if (!meta) {
+      const values: Record<string, string> = {};
+      const add = (name: string, value: string | null) => {
+        if (value && checkField(name, value) === null) values[name] = value;
+      };
+      add("title", clip.title ?? (file ? titleFromFileName(file.name) : null));
+      add("author", clip.authors.join("; "));
+      add("year", clip.date);
+      add("journal", clip.journal);
+      add("url", url ?? clip.url);
+      const type = clip.journal ? "article" : file ? "misc" : "online";
+      const base: EntryMeta = { type, citekey: "", doi: doi ?? null };
+      meta = applyEdits(base, values, { deriveCitekey: false }).meta ?? base;
+    }
+    meta.citekey = makeCitekeyFor(meta);
+    const duplicate =
+      this.duplicateOf(meta) ??
+      (file ? await this.findIdenticalFile(file) : null);
     return { meta, enrichment, duplicate };
   }
 
@@ -708,12 +866,17 @@ export class Library {
     await this.reload();
     if (!result.changed)
       throw new Error(`Already in the library: ${result.reason}`);
+    // Saved under its citation key, as every tool sharing the store saves one; named here as this app names files.
+    const named = result.filename
+      ? await this.syncFileNames(result.citekey)
+      : null;
     return {
       citekey: result.citekey,
-      filename: result.filename,
+      filename: named?.renamed[0]?.to ?? result.filename,
       warning:
-        [result.fileWarning, result.libraryWarning].filter(Boolean).join(" ") ||
-        null,
+        [result.fileWarning, result.libraryWarning, named?.warning]
+          .filter(Boolean)
+          .join(" ") || null,
     };
   }
 
@@ -779,14 +942,60 @@ export class Library {
 
 /** The entry as `text` holds it now, for a write to build on instead of the snapshot another tool may have moved past. */
 function currentEntry(text: string, citekey: string): ReferenceEntry {
-  const raw = parseBib(text).entries.find(
-    (e) => !e.commented && e.citekey === citekey,
-  );
+  return liveEntryIn(currentEntries(text), citekey);
+}
+
+/** The live (not commented-out) entries of `text` by citekey, as written: for reading many from one text without a search of every entry for each. */
+function currentEntries(text: string): Map<string, BibEntry> {
+  const byKey = new Map<string, BibEntry>();
+  for (const e of parseBib(text).entries)
+    if (!e.commented && !byKey.has(e.citekey)) byKey.set(e.citekey, e);
+  return byKey;
+}
+
+function liveEntryIn(
+  entries: Map<string, BibEntry>,
+  citekey: string,
+): ReferenceEntry {
+  const raw = entries.get(citekey);
   if (!raw) throw new Error(`No entry ${citekey} in the current library.`);
   return toReferenceEntry(raw);
 }
 
 /** currentEntry, refused when its `file` field also links a path parseFileList drops, since rewriting that field would erase the link. */
+/** The names an entry's files take under the author-year-title convention (see suggestedFileBaseName): the primary one plain, the rest numbered from 2, each keeping its own extension. */
+export function expectedFileNames(entry: ReferenceEntry): string[] {
+  const base = suggestedFileBaseName(entry, entry.citekey);
+  return entry.files.map((file, i) => {
+    const ext = fileNameOf(file.path)?.match(/\.[^.]+$/)?.[0] ?? "";
+    return i === 0 ? `${base}${ext}` : `${base}-${i + 1}${ext}`;
+  });
+}
+
+/** Whether `name` already is `want`, or `want` with the -1, -2… a clash with another entry's file gave it, so a second entry by the same author, year and title isn't renamed back and forth. Case-insensitive, as Windows and macOS folders are. */
+export function hasExpectedName(name: string, want: string): boolean {
+  const lower = name.toLowerCase();
+  const wantLower = want.toLowerCase();
+  if (lower === wantLower) return true;
+  const ext = wantLower.match(/\.[^.]+$/)?.[0] ?? "";
+  const stem = wantLower.slice(0, wantLower.length - ext.length);
+  return (
+    lower.startsWith(`${stem}-`) &&
+    lower.endsWith(ext) &&
+    /^\d+$/.test(lower.slice(stem.length + 1, lower.length - ext.length))
+  );
+}
+
+/** `want`, or `want` numbered -1, -2… until no file in `taken` (lowercase) has the name. */
+function freeName(want: string, taken: ReadonlySet<string>): string {
+  const ext = want.match(/\.[^.]+$/)?.[0] ?? "";
+  const stem = want.slice(0, want.length - ext.length);
+  let name = want;
+  for (let n = 1; taken.has(name.toLowerCase()); n++)
+    name = `${stem}-${n}${ext}`;
+  return name;
+}
+
 function entryForFileEdit(text: string, citekey: string): ReferenceEntry {
   const entry = currentEntry(text, citekey);
   const [unreadable] = unreadableFileLinks(entryField(entry.raw, "file"));

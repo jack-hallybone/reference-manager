@@ -2,10 +2,14 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
-/** Drag-to-resize for named tracks: after startDrag(key, e), each pointer move adds its horizontal travel to that track's starting width, clamped to [min, max]; `invert` is for a track anchored right of its handle, where dragging right shrinks it. */
+/** How far one press of Left or Right moves a handle. */
+export const KEYBOARD_STEP = 16;
+
+/** Drag-to-resize for named tracks: after startDrag(key, e), each pointer move adds its horizontal travel to that track's starting width, clamped to [min, max]; `invert` is for a track anchored right of its handle, where dragging right shrinks it. A focused handle also moves with Left and Right (resizeByKey), and handleProps gives it the attributes a focusable separator needs. */
 export function useResizableWidths<K extends string>(
   initial: Record<K, number>,
   { min = 60, max = 640 }: { min?: number; max?: number } = {},
@@ -45,5 +49,31 @@ export function useResizableWidths<K extends string>(
     drag.current = { key, startX: e.clientX, startWidth: widths[key], invert };
   }
 
-  return { widths, startDrag };
+  /** Left and Right move the handle KEYBOARD_STEP px that way, as a drag would; any other key is left alone. */
+  function resizeByKey(key: K, e: ReactKeyboardEvent, invert = false) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? KEYBOARD_STEP : -KEYBOARD_STEP;
+    setWidths((w) => ({
+      ...w,
+      [key]: Math.min(max, Math.max(min, w[key] + (invert ? -delta : delta))),
+    }));
+  }
+
+  /** Everything a resize handle needs to be dragged, focused and moved with the arrow keys. */
+  function handleProps(key: K, label: string, invert = false) {
+    return {
+      role: "separator",
+      "aria-orientation": "vertical",
+      "aria-label": label,
+      "aria-valuemin": min,
+      "aria-valuemax": max,
+      "aria-valuenow": widths[key],
+      tabIndex: 0,
+      onPointerDown: (e: ReactPointerEvent) => startDrag(key, e, invert),
+      onKeyDown: (e: ReactKeyboardEvent) => resizeByKey(key, e, invert),
+    } as const;
+  }
+
+  return { widths, startDrag, resizeByKey, handleProps };
 }

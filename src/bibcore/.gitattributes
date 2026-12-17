@@ -1,0 +1,2 @@
+# NOT text: the CSL styles and locales are SHA-256 pinned in csl-styles.mjs, and a normalised line ending would break the pin.
+csl/** -text

@@ -5,13 +5,13 @@ import {
   editableFields,
   editableValue,
   type EntryMeta,
-} from "../lib/bib-core";
+} from "../lib/bibcore";
 import { orderFields } from "../lib/fieldOrder";
 import { AddFieldRow, FieldRow } from "./FieldRows";
 
 interface EditFieldsFormProps {
   base: EntryMeta;
-  /** Existing entries keep their citekey; a not-yet-saved import derives one from the fields as they change (see bib-core's applyEdits). */
+  /** Existing entries keep their citekey; a not-yet-saved import derives one from the fields as they change (see bibcore's applyEdits). */
   deriveCitekey: boolean;
   onChange: (result: {
     meta: EntryMeta | null;

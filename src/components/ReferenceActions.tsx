@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronDown, Copy, Download } from "lucide-react";
+import { ChevronDown, Copy, Download, ExternalLink } from "lucide-react";
 import type { ReferenceEntry } from "../lib/entry";
 import { CITATION_STYLES, type CitationStyleId } from "../lib/citationStyles";
 import { copyReferences, exportReferences } from "../lib/referenceActions";
@@ -9,9 +9,12 @@ import type { MessageTone } from "./MessageList";
 export function ReferenceActions({
   entries,
   onMessage,
+  onOpen,
 }: {
   entries: ReferenceEntry[];
   onMessage: (text: string, tone: MessageTone) => void;
+  /** Opens the reference's primary file; left out where there is none to open. */
+  onOpen?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -29,7 +32,7 @@ export function ReferenceActions({
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [open]);
 
-  /** The menu's keys, as LibraryMenu's: Escape closes it back to its button, Tab closes it, and the arrows, Home and End move between its items. */
+  /** The menu's keys: Escape closes it back to its button, Tab closes it, and the arrows, Home and End move between its items. */
   function onMenuKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -68,6 +71,11 @@ export function ReferenceActions({
 
   return (
     <div className="row xs">
+      {onOpen && (
+        <button type="button" className="compact" onClick={onOpen}>
+          <ExternalLink size={14} aria-hidden="true" /> Open
+        </button>
+      )}
       <div className="rm-copy" ref={rootRef}>
         <button
           ref={buttonRef}

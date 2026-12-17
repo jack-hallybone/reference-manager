@@ -1,6 +1,6 @@
 // Standalone-only: the folder picker and the saved list of libraries; an embedding host supplies its own FsaBibStore instead.
 
-import { createHandleStore, verifyPermission } from "./bib-core";
+import { createHandleStore, verifyPermission } from "./bibcore";
 
 /** A folder holding a library.bib and its files/, under the name its person gave it. */
 export interface LibraryRecord {
@@ -20,7 +20,7 @@ export const FIRST_LIBRARY_NAME = "My Library";
 
 const NO_LIBRARIES: SavedLibraries = { libraries: [], activeId: null };
 
-// Changing either address strands what is already saved there (see bib-core's handle-store.mjs); pick once and keep it.
+// Changing either address strands what is already saved there (see bibcore's handle-store.mjs); pick once and keep it.
 const saved = createHandleStore<SavedLibraries>({
   dbName: "reference-manager",
   key: "libraries",

@@ -6,8 +6,10 @@
     <!-- No frame-ancestors: a <meta> CSP can't carry it (only a real HTTP header can), so stating it here would claim protection this tag can't provide. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; connect-src 'self' https://doi.org https://api.crossref.org https://api.datacite.org; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+      content="default-src 'self'; connect-src 'self' https://doi.org https://api.crossref.org https://api.datacite.org; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; script-src-attr 'none'"
     />
+    <!-- No Referer on the DOI lookups or on links out, as the PDF annotator does: those sites have no need to know this app sent the request. -->
+    <meta name="referrer" content="no-referrer" />
     <meta
       name="theme-color"
       media="(prefers-color-scheme: light)"

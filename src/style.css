@@ -16,9 +16,10 @@ body {
   block-size: 100dvh;
 }
 
-/* Three stacked lines (credit, notices, version), centred, as on the PDF annotator's home: under the first-run card, and at the foot of the sidebar. */
+/* One centred line (credit, notices, version): under the home screen's card, and at the foot of Settings. */
 .rm-footer {
   align-items: center;
+  justify-content: center;
 }
 
 /* Sizing is .tap-target's: a standalone link, so the inline exception to SC 2.5.8 does not apply and 12px text needs padding out to a 24px target. */
@@ -142,10 +143,40 @@ body {
   display: grid;
   flex: 1;
   grid-template-columns:
-    var(--rm-col-sidebar, 15rem) var(--theme-space-md) minmax(20rem, 1fr)
-    var(--theme-space-md) var(--rm-col-detail, 22rem);
+    var(--rm-col-sidebar, 15rem) var(--rm-gutter-sidebar, var(--theme-space-md))
+    minmax(20rem, 1fr) var(--rm-gutter-detail, var(--theme-space-md))
+    var(--rm-col-detail, 22rem);
   min-block-size: 0;
   padding: var(--theme-space-md);
+}
+
+/* Each pane in its own column, so hiding one (display: none) doesn't move the others along; a hidden pane's column and gutter close up. */
+.rm-body > .rm-sidebar {
+  grid-column: 1;
+}
+.rm-body > .rm-pane-resizer:nth-of-type(1) {
+  grid-column: 2;
+}
+.rm-body > .rm-list-region {
+  grid-column: 3;
+}
+.rm-body > .rm-pane-resizer:nth-of-type(2) {
+  grid-column: 4;
+}
+.rm-body > .rm-detail {
+  grid-column: 5;
+}
+.rm-body.rm-hide-sidebar {
+  --rm-col-sidebar: 0px !important;
+  --rm-gutter-sidebar: 0px;
+}
+.rm-body.rm-hide-detail {
+  --rm-col-detail: 0px !important;
+  --rm-gutter-detail: 0px;
+}
+.rm-body.rm-hide-sidebar > :is(.rm-sidebar, .rm-pane-resizer:nth-of-type(1)),
+.rm-body.rm-hide-detail > :is(.rm-detail, .rm-pane-resizer:nth-of-type(2)) {
+  display: none;
 }
 
 /* A screen with nothing to list (see StatusLayout): its card, or the loading line, centred in the space the list and detail panes would fill, as the PDF annotator centres its own blocking card. */
@@ -170,7 +201,8 @@ body {
   touch-action: none;
 }
 .rm-pane-resizer:hover,
-.rm-pane-resizer:active {
+.rm-pane-resizer:active,
+.rm-pane-resizer:focus-visible {
   background: var(--theme-wash-strong);
 }
 
@@ -213,6 +245,7 @@ body {
 /* The band across the top of each pane, as the PDF annotator's sidebar has: the library button, the search row, and the detail's Copy and Export. One height for all three, so their rules line up across the window, and each pane's content starts space-sm in from its edge, under the band's first control. */
 .rm-pane-header {
   align-items: center;
+  white-space: nowrap;
   border-block-end: 1px solid var(--theme-border);
   display: flex;
   flex-shrink: 0;
@@ -249,14 +282,15 @@ body {
   flex-direction: column;
   min-block-size: 0;
 }
-.rm-sidebar > .rm-footer {
-  flex-shrink: 0;
-  padding: var(--theme-space-sm);
-}
 /* Compound, to outrank ul.list's padding reset below. */
-.list.rm-tag-tree {
+/* The tree and the flowing tags under it scroll together, the flowing ones right after the tree's last row. */
+.rm-tag-scroll {
   flex: 1;
   min-block-size: 0;
+  overflow-y: auto;
+}
+.list.rm-tag-tree {
+  overflow: visible;
   padding: var(--theme-space-sm);
 }
 /* Rows as the PDF annotator's menus have them: one size, no separators, and a rounded wash on hover and when selected. */
@@ -266,9 +300,23 @@ body {
   font-size: var(--theme-text-sm);
   min-block-size: var(--theme-control-sm);
 }
-.rm-tree-icon {
+/* The tag icon and a parent tag's chevron take the same box, so the names line up. */
+.rm-tree-icon,
+.rm-tree-toggle {
   color: var(--theme-ink-muted);
   flex-shrink: 0;
+}
+.rm-tree-toggle {
+  border-radius: var(--theme-radius-sm);
+  cursor: pointer;
+  display: inline-grid;
+  margin-inline: -2px;
+  padding: 2px;
+  place-items: center;
+}
+.rm-tree-toggle:hover {
+  background: var(--theme-wash-strong);
+  color: var(--theme-ink);
 }
 
 .rm-library,
@@ -276,25 +324,25 @@ body {
   position: relative;
 }
 
-/* The library button fills the sidebar's header band. */
+/* The library dropdown and Settings button fill the sidebar's header band; a long name is cut short rather than widening the sidebar. */
 .rm-library {
   flex: 1;
   min-inline-size: 0;
 }
-
-/* Full width, with a long name cut short rather than widening the sidebar. */
-.rm-library-button {
+.rm-library-select {
+  flex: 1;
+  font-size: var(--theme-text-sm);
   font-weight: var(--theme-weight-semibold);
-  inline-size: 100%;
-  justify-content: space-between;
-}
-.rm-library-button .truncate,
-.rm-library-menu .truncate {
   min-inline-size: 0;
+  text-overflow: ellipsis;
 }
 
-/* Under the button and at least as wide, wider for a long name in a narrow sidebar; the detail panel's Copy menu opens the same way. */
-.rm-library-menu,
+/* On the home screen, above the folder card, at the card's width. */
+.rm-home-top {
+  inline-size: 100%;
+}
+
+/* Under the button and at least as wide; the detail panel's Copy menu. */
 .rm-copy-menu {
   inline-size: max-content;
   inset-block-start: calc(100% + var(--theme-space-xs));
@@ -310,8 +358,9 @@ body {
   margin: var(--theme-space-sm) var(--theme-space-sm) 0;
 }
 
-/* Clips the rows to the pane's rounded corners; .rm-list-scroll inside it does the scrolling. */
+/* Clips the rows to the pane's rounded corners; .rm-list-scroll inside it does the scrolling. A container, so a narrow pane can drop Add reference's label rather than push the header's last button out of sight. */
 .rm-list-region {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -335,10 +384,15 @@ ul.list {
   );
 }
 
-/* As wide as their columns rather than the pane, so a row's stripe, wash and focus ring run its full length when the list scrolls sideways. */
+/* At least as wide as their columns at their set widths, so a row's stripe, wash and focus ring run its full length when the list scrolls sideways; the same width worked out for the header and every row (not each one's max-content, which a long title would widen), so the title column's share of any spare room is the same in all of them and the columns line up. */
 .rm-list-header,
 .list.rm-list-rows {
-  min-inline-size: max-content;
+  min-inline-size: calc(
+    var(--rm-col-author, 10.5rem) + var(--rm-col-title, 13rem) +
+      var(--rm-col-year, 3.5rem) + var(--rm-col-added, 8rem) +
+      var(--rm-col-updated, 8rem) + 4 * var(--theme-space-sm) + 2 *
+      var(--theme-space-sm)
+  );
 }
 
 /* Not a scroller of its own, as theme.css's .list would make it: .rm-list-scroll scrolls it. */
@@ -349,12 +403,11 @@ ul.list {
 /* One column template for the header and every row, so they line up; widths come from EntryList's resize handles, with fixed fallbacks. */
 .rm-row-grid {
   display: grid;
+  /* The title takes whatever room the pane has past the other columns, rather than leaving it empty at the right. */
   grid-template-columns:
-    var(--rm-col-author, 10.5rem) var(--rm-col-title, 13rem) var(
-      --rm-col-year,
-      3.5rem
-    )
-    var(--rm-col-added, 8rem) var(--rm-col-updated, 8rem);
+    var(--rm-col-author, 10.5rem) minmax(var(--rm-col-title, 13rem), 1fr)
+    var(--rm-col-year, 3.5rem) var(--rm-col-added, 8rem)
+    var(--rm-col-updated, 8rem);
   gap: var(--theme-space-sm);
   align-items: center;
 }
@@ -375,7 +428,8 @@ ul.list {
   touch-action: none;
 }
 .rm-col-resizer:hover,
-.rm-col-resizer:active {
+.rm-col-resizer:active,
+.rm-col-resizer:focus-visible {
   background: var(--theme-accent);
 }
 
@@ -437,7 +491,7 @@ ul.list {
   font-variant-numeric: tabular-nums;
 }
 
-/* A record's fields as rows, each name in a column beside its value, as Zotero's Info pane sets them out (see FieldRows): the detail panel and Add a reference show them alike, and the web importer's popup builds the same rows (its .kv-row). At 13px wherever they're shown, as the detail panel's text is. The name column fits "Howpublished", the longest of BibTeX's own field names; a longer one wraps inside it. */
+/* A record's fields as rows, each name in a column beside its value, as Zotero's Info pane sets them out (see FieldRows): the detail panel and Add a reference show them alike. At 13px wherever they're shown, as the detail panel's text is. The name column fits "Howpublished", the longest of BibTeX's own field names; a longer one wraps inside it. */
 .rm-field-grid {
   --rm-field-name-width: 6.5rem;
   display: grid;
@@ -491,6 +545,25 @@ ul.list {
   .rm-field-row > :nth-child(n + 3) {
     grid-column: 1;
   }
+}
+
+/* A box with its buttons beside it (a link's Open, the DOI's Refresh, the citation key's Rename): the box takes the room the buttons leave. */
+.rm-field-control {
+  align-items: center;
+  display: flex;
+  gap: var(--theme-space-xs);
+  min-inline-size: 0;
+
+  & > :is(input, textarea, select) {
+    flex: 1;
+    min-inline-size: 0;
+  }
+}
+.rm-field-action {
+  block-size: var(--theme-control-sm);
+  flex-shrink: 0;
+  inline-size: var(--theme-control-sm);
+  padding: 0;
 }
 
 .rm-tag-chip {
@@ -560,6 +633,16 @@ ul.list {
   max-block-size: calc(100vh - 2 * var(--theme-space-lg));
   overflow-y: auto;
 }
+/* Nearly the whole window on a laptop, so a reference's fields and long titles have room; capped on a wide monitor, where lines this long would be hard to read. */
+.dialog.dialog-wide {
+  inline-size: min(60rem, 100%);
+}
+.backdrop:has(> .dialog-wide) {
+  padding-block-start: min(5vh, 3rem);
+}
+.dialog-wide .dialog-scroll {
+  max-block-size: calc(100vh - 16rem);
+}
 
 /* The reference list's right-click menu and its Copy as submenu (see ReferenceContextMenu): fixed where it opened, at the natural width its viewport clamp measures. */
 .rm-context-menu {
@@ -578,13 +661,105 @@ ul.list {
   background: var(--theme-wash);
 }
 
-/* The library menu's links (see LibraryMenu): set as its buttons are, at their line height and not as underlined text, with the same wash on hover and focus. */
-.rm-menu-link {
+/* Settings (see SettingsDialog): its sections, a full-width row per app action or link, and the tips. */
+.rm-settings h3 {
+  margin: 0;
+}
+.rm-settings-item {
+  font-size: var(--theme-text-sm);
+  inline-size: 100%;
+  justify-content: flex-start;
   line-height: normal;
-  text-decoration: none;
+}
+.rm-tips {
+  display: grid;
+  gap: var(--theme-space-xs);
+  line-height: 1.45;
+  margin: 0;
+  padding-inline-start: 1.1rem;
+}
 
-  &:hover,
-  &:focus-visible {
-    background: var(--theme-wash);
+/* A value a reference is missing, in the list: quieter than the real ones round it. */
+.rm-missing {
+  color: var(--theme-ink-muted);
+  font-style: italic;
+}
+
+/* Add a reference's file picker: a dashed drop zone, the whole of it a click target. */
+.rm-drop-zone {
+  align-items: center;
+  border: 1.5px dashed var(--theme-control-border);
+  border-radius: var(--theme-radius-lg);
+  color: var(--theme-ink-muted);
+  cursor: pointer;
+  display: grid;
+  gap: var(--theme-space-xs);
+  justify-items: center;
+  padding: var(--theme-space-xl) var(--theme-space-lg);
+  text-align: center;
+
+  & > span:first-of-type {
+    color: var(--theme-ink);
   }
+}
+.rm-drop-zone:hover {
+  background: var(--theme-wash);
+}
+.rm-drop-zone-link {
+  color: var(--theme-accent);
+  text-decoration: underline;
+}
+
+/* Dialogs sit a fixed way down the window rather than centred, so one whose height changes (Add a reference's tabs) doesn't jump up and down under the pointer. */
+.backdrop {
+  align-items: start;
+  padding-block-start: min(12vh, 6rem);
+}
+
+.rm-list-region .rm-pane-header > .input-shell {
+  min-inline-size: 6rem;
+}
+@container (max-width: 34rem) {
+  .rm-add-label {
+    display: none;
+  }
+}
+
+/* The bookmarklet in Settings: a pill to drag, not to click. */
+.rm-bookmarklet {
+  cursor: grab;
+  flex-shrink: 0;
+  font-size: var(--theme-text-sm);
+  font-weight: var(--theme-weight-semibold);
+}
+
+/* The bookmarklet's tab: Add a reference alone on the canvas, with nothing of the library behind it. */
+.rm-clip-only {
+  display: grid;
+  min-block-size: 100vh;
+  place-items: center;
+}
+.rm-clip-status {
+  max-inline-size: 24rem;
+}
+
+/* Top-level tags with nothing under them: a flowing list under the tree, each the size of its name. */
+.rm-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--theme-space-xs);
+  padding: 0 var(--theme-space-sm) var(--theme-space-sm);
+}
+.rm-tag-chip {
+  align-items: center;
+  border-radius: var(--theme-radius-pill);
+  display: inline-flex;
+  font-size: var(--theme-text-sm);
+  gap: 0.4em;
+  max-inline-size: 100%;
+  padding: 0.15em 0.65em;
+}
+.rm-tag-chip[aria-pressed="true"] {
+  background: var(--theme-wash-strong);
+  border-color: var(--theme-ink);
 }

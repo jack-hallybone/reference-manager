@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FileHandleLike } from "../src/lib/bib-core";
+import type { FileHandleLike } from "../src/lib/bibcore";
 import { openLibraryFile } from "../src/lib/openLibraryFile";
 
 const ANNOTATOR = "https://jack-hallybone.github.io/pdf-annotator/";
@@ -60,12 +60,30 @@ describe("openLibraryFile", () => {
     },
   );
 
-  it("says the same of a PDF where no annotator is beside this app, as in a local preview", async () => {
+  it("opens a PDF in the browser's own viewer where no annotator is beside this app, as in a local preview", async () => {
+    const openTab = vi.fn(() => true);
     await expect(
-      openLibraryFile(handle("a.pdf", "application/pdf"), "files/a.pdf"),
+      openLibraryFile(
+        handle("a.pdf", "application/pdf"),
+        "files/a.pdf",
+        "Papers",
+        openTab,
+      ),
+    ).resolves.toBeUndefined();
+    expect(openTab).toHaveBeenCalledWith(expect.stringMatching(/^blob:/));
+    expect(annotator.open).not.toHaveBeenCalled();
+  });
+
+  it("gives the PDF's path when the browser blocks the tab", async () => {
+    await expect(
+      openLibraryFile(
+        handle("a.pdf", "application/pdf"),
+        "files/a.pdf",
+        undefined,
+        () => false,
+      ),
     ).resolves.toBe(
       "This file is at files/a.pdf in your library’s folder. A browser can’t open it in its own program.",
     );
-    expect(annotator.open).not.toHaveBeenCalled();
   });
 });

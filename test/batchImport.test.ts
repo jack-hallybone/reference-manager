@@ -1,5 +1,5 @@
 import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
-import { FsaBibStore } from "../src/lib/bib-core";
+import { FsaBibStore } from "../src/lib/bibcore";
 import { Library } from "../src/lib/library";
 import { MemoryDirectoryHandle, installLocks } from "./fsaMock";
 
@@ -88,7 +88,7 @@ describe("Library.prepareBatchImport", () => {
     });
   });
 
-  it("writes one transaction per added entry, in the order confirmed, skipping duplicates and errors", async () => {
+  it("writes each added entry in a save of its own, in the order confirmed, skipping duplicates and errors", async () => {
     stubFetchByDoi("new1", NEW_DOI_BIBTEX);
     const { store, library } = makeLibrary(
       "@misc{existing, title={Existing}, doi={10.1000/existing}}\n",
@@ -101,6 +101,13 @@ describe("Library.prepareBatchImport", () => {
       transactCalls += 1;
       return originalTransact(...args);
     }) as typeof store.transact;
+    // One save per entry; renaming its file to author-year-title afterwards is a write of its own (see syncFileNames).
+    let saveCalls = 0;
+    const originalSave = store.saveEntry.bind(store);
+    store.saveEntry = ((...args: Parameters<typeof originalSave>) => {
+      saveCalls += 1;
+      return originalSave(...args);
+    }) as typeof store.saveEntry;
 
     const fileA = new File(["%PDF /DOI (10.1000/new1) tail"], "a.pdf", {
       type: "application/pdf",
@@ -127,7 +134,7 @@ describe("Library.prepareBatchImport", () => {
 
     // Two files were addable (fileA, fileB); fileC was a library duplicate and never written.
     expect(added).toHaveLength(2);
-    expect(transactCalls).toBe(2);
+    expect(saveCalls).toBe(2);
     expect(
       library
         .getSnapshot()

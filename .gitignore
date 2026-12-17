@@ -4,4 +4,17 @@ dist/
 /public/THIRD-PARTY-NOTICES.md
 dev-dist/
 coverage/
+# Playwright's failure screenshots and traces
+test-results/
+playwright-report/
 *.log
+.vite/
+*.tsbuildinfo
+
+# Secrets — never commit these (as the PDF annotator's .gitignore)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx

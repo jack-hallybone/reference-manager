@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { FsaBibStore } from "../src/lib/bib-core";
+import { FsaBibStore } from "../src/lib/bibcore";
 import { Library } from "../src/lib/library";
 import { MemoryDirectoryHandle, installLocks } from "./fsaMock";
 

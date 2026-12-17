@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { FsaBibStore } from "../src/lib/bib-core";
+import { FsaBibStore } from "../src/lib/bibcore";
 import { CITATION_STYLES } from "../src/lib/citationStyles";
 import { Library } from "../src/lib/library";
 import { ReferenceManager } from "../src/ReferenceManager";
@@ -76,7 +76,50 @@ describe("ReferenceManager", () => {
     expect(screen.getByLabelText("Year")).toHaveValue("1905");
     expect(screen.getByText("physics/relativity")).toBeInTheDocument();
     // The detail panel's own author field gets the same format help and live preview as the add-reference form.
-    expect(screen.getByText(/Shows as “Einstein”/)).toBeInTheDocument();
+    expect(screen.getByText("1 person: Einstein")).toBeInTheDocument();
+  });
+
+  it("lists Untagged under All references, and collapses a tag's nested tags", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText("Untagged one");
+    const names = () =>
+      screen
+        .getAllByRole("treeitem")
+        .map((item) => item.textContent?.replace(/\d+$/, ""));
+    expect(names()).toEqual([
+      "All references",
+      "Untagged",
+      "physics",
+      "relativity",
+    ]);
+
+    const physics = screen.getByRole("treeitem", { name: /physics/ });
+    expect(physics).toHaveAttribute("aria-expanded", "true");
+    physics.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(physics).toHaveAttribute("aria-expanded", "false");
+    expect(names()).toEqual(["All references", "Untagged", "physics"]);
+    await user.keyboard("{ArrowRight}");
+    expect(names()).toContain("relativity");
+  });
+
+  it("keeps the focus in the tag box after adding a tag, so the next one can be typed straight away", async () => {
+    const user = userEvent.setup();
+    const { dir } = renderApp();
+    await user.click(await screen.findByText("Untagged one"));
+    const box = screen.getByPlaceholderText("phd/chapter2");
+    await user.click(box);
+    await user.keyboard("first{Enter}");
+    await waitFor(async () =>
+      expect(await dir.text("library.bib")).toContain("first"),
+    );
+    expect(box).toHaveFocus();
+    await user.keyboard("second{Enter}");
+    await waitFor(async () =>
+      expect(await dir.text("library.bib")).toContain("first, second"),
+    );
+    expect(box).toHaveFocus();
   });
 
   it("the tag tree filters the list, and search narrows it further", async () => {
@@ -200,6 +243,48 @@ describe("ReferenceManager", () => {
       await user.click(row(/Darwin/));
       await user.keyboard("o");
       expectJumpedTo(/Súilleabháin/);
+    });
+
+    it("the arrow keys, Home and End move between rows and select them, and Shift extends", async () => {
+      const user = await renderList();
+      await user.click(row(/Darwin/));
+      await user.keyboard("{ArrowDown}");
+      expectJumpedTo(/Mallory/);
+      expect(row(/Darwin/)).toHaveAttribute("aria-selected", "false");
+      await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      expect(row(/Murphy/)).toHaveFocus();
+      expect(row(/Mallory/)).toHaveAttribute("aria-selected", "true");
+      expect(row(/Murphy/)).toHaveAttribute("aria-selected", "true");
+      await user.keyboard("{End}");
+      expectJumpedTo(/Súilleabháin/);
+      expect(row(/Mallory/)).toHaveAttribute("aria-selected", "false");
+      await user.keyboard("{Home}");
+      expectJumpedTo(/Darwin/);
+      await user.keyboard("{ArrowUp}");
+      expectJumpedTo(/Darwin/);
+    });
+
+    it("the list is one tab stop, on the row last focused", async () => {
+      const user = await renderList();
+      const tabStops = () =>
+        screen
+          .getAllByRole("option")
+          .filter((option) => option.getAttribute("tabindex") === "0");
+      expect(tabStops()).toEqual([row(/Darwin/)]);
+      await user.click(row(/Murphy/));
+      expect(tabStops()).toEqual([row(/Murphy/)]);
+    });
+
+    it("the sorted column's button says its order in words", async () => {
+      const user = await renderList();
+      expect(
+        screen.getByRole("button", { name: "Author, sorted ascending" }),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /^Author/ }));
+      expect(
+        screen.getByRole("button", { name: "Author, sorted descending" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Year" })).toBeInTheDocument();
     });
 
     it("digits, by year", async () => {
@@ -498,6 +583,43 @@ describe("ReferenceManager", () => {
     expect(await dir.text("library.bib")).toContain(title);
   });
 
+  it("picks up library.bib edited elsewhere while the app is open, and keeps what's being typed", async () => {
+    const user = userEvent.setup();
+    const dir = new MemoryDirectoryHandle();
+    dir.put(
+      "library.bib",
+      "@article{e, title = {Old title}, journal = {Old Journal}, year = {2020}}\n",
+    );
+    render(<ReferenceManager store={new FsaBibStore(dir)} onOpen={() => {}} />);
+    await user.click(await screen.findByText("Old title"));
+    await user.clear(screen.getByLabelText("Title"));
+    await user.type(screen.getByLabelText("Title"), "My title");
+
+    // A colleague's save, arriving through the sync client while this person types.
+    dir.put(
+      "library.bib",
+      "@article{e, title = {Their title}, journal = {New Journal}, year = {2020}}\n" +
+        "@misc{f, title = {Added by a colleague}}\n",
+    );
+    expect(
+      await screen.findByText("Added by a colleague", {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Journal")).toHaveValue("New Journal");
+    expect(screen.getByLabelText("Title")).toHaveValue("My title");
+    expect(
+      screen.getByText(/Changed elsewhere to “Their title”/),
+    ).toBeInTheDocument();
+
+    await user.tab();
+    await waitFor(async () =>
+      expect(await dir.text("library.bib")).toContain("title = {My title}"),
+    );
+    const text = await dir.text("library.bib");
+    expect(text).toContain("journal = {New Journal}");
+    expect(text).toContain("Added by a colleague");
+    expect(screen.queryByText(/Changed elsewhere/)).toBeNull();
+  }, 10_000);
+
   it("a title keeps the joining marks its words are spelled with, shown, typed and saved", async () => {
     const user = userEvent.setup();
     const dir = new MemoryDirectoryHandle();
@@ -546,7 +668,7 @@ describe("ReferenceManager", () => {
     ).toBeInTheDocument();
   });
 
-  it("links a reference's web address, and never a url that isn't one", async () => {
+  it("offers to open a reference's web address, and never a url that isn't one", async () => {
     const user = userEvent.setup();
     const dir = new MemoryDirectoryHandle();
     dir.put(
@@ -555,14 +677,17 @@ describe("ReferenceManager", () => {
     );
     render(<ReferenceManager store={new FsaBibStore(dir)} onOpen={() => {}} />);
     await user.click(await screen.findByText("A Web Page"));
-    expect(
-      screen.getByRole("link", { name: "https://example.org/page" }),
-    ).toHaveAttribute("href", "https://example.org/page");
+    expect(screen.getByLabelText("URL")).toHaveValue(
+      "https://example.org/page",
+    );
+    const open = screen.getByRole("link", { name: "Open URL" });
+    expect(open).toHaveAttribute("href", "https://example.org/page");
+    expect(open).toHaveAttribute("target", "_blank");
 
     await user.click(screen.getByText("Not A Link"));
     await screen.findByDisplayValue("Not A Link");
-    expect(screen.queryByText(/javascript:/)).toBeNull();
-    expect(screen.queryByText("URL")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open URL" })).toBeNull();
+    expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
   });
 
   it("multi-selects references: Ctrl/Cmd-click toggles, Shift-click selects a range, plain click replaces", async () => {
@@ -667,7 +792,7 @@ describe("ReferenceManager", () => {
     await user.click(alpha);
     fireEvent.click(bravo, { ctrlKey: true });
 
-    const tagRow = await screen.findByRole("treeitem", { name: /existing/ });
+    const tagRow = await screen.findByRole("button", { name: /^existing/ });
     const dt = makeDataTransfer();
     fireEvent.dragStart(bravo, { dataTransfer: dt });
     fireEvent.dragOver(tagRow, { dataTransfer: dt });
@@ -677,6 +802,24 @@ describe("ReferenceManager", () => {
     expect(
       await screen.findByRole("button", { name: "Remove tag existing" }),
     ).toBeInTheDocument();
+  });
+
+  it("lists a top-level tag with tags under it in the tree, and one without in a flowing list; a/b and b are different tags", async () => {
+    const dir = new MemoryDirectoryHandle();
+    dir.put(
+      "library.bib",
+      "@misc{a, title={Alpha}, keywords={phd/test}}\n@misc{b, title={Bravo}, keywords={test, review}}\n",
+    );
+    render(<ReferenceManager store={new FsaBibStore(dir)} onOpen={() => {}} />);
+    await screen.findByText("Alpha");
+    expect(screen.getByRole("treeitem", { name: /^phd/ })).toBeInTheDocument();
+    const loose = screen.getByRole("group", { name: "Other tags" });
+    expect(
+      within(loose)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["review1", "test1"]);
+    expect(screen.queryByRole("treeitem", { name: /^review/ })).toBeNull();
   });
 
   it("Ctrl/Cmd-clicking a second sidebar tag ANDs the filter; a plain click on a tag replaces it", async () => {
@@ -689,20 +832,20 @@ describe("ReferenceManager", () => {
     render(<ReferenceManager store={new FsaBibStore(dir)} onOpen={() => {}} />);
     await screen.findByText("Alpha");
 
-    await user.click(screen.getByRole("treeitem", { name: /^x/ }));
+    await user.click(screen.getByRole("button", { name: /^x/ }));
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.getByText("Charlie")).toBeInTheDocument();
     expect(screen.queryByText("Bravo")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("treeitem", { name: /^y/ }), {
+    fireEvent.click(screen.getByRole("button", { name: /^y/ }), {
       ctrlKey: true,
     });
-    expect(screen.getByRole("treeitem", { name: /^x/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("button", { name: /^x/ })).toHaveAttribute(
+      "aria-pressed",
       "true",
     );
-    expect(screen.getByRole("treeitem", { name: /^y/ })).toHaveAttribute(
-      "aria-selected",
+    expect(screen.getByRole("button", { name: /^y/ })).toHaveAttribute(
+      "aria-pressed",
       "true",
     );
     // AND, not OR: only Charlie carries both x and y.
@@ -710,7 +853,7 @@ describe("ReferenceManager", () => {
     expect(screen.queryByText("Bravo")).not.toBeInTheDocument();
     expect(screen.getByText("Charlie")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("treeitem", { name: /^y/ })); // plain click replaces the filter with just "y"
+    await user.click(screen.getByRole("button", { name: /^y/ })); // plain click replaces the filter with just "y"
     expect(screen.getByText("Bravo")).toBeInTheDocument();
     expect(screen.getByText("Charlie")).toBeInTheDocument();
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
@@ -810,7 +953,7 @@ describe("ReferenceManager", () => {
       "library.bib",
       (await dir.text("library.bib"))!.replace("Teh old", "The corrected"),
     );
-    const tagRow = screen.getByRole("treeitem", { name: /^x/ });
+    const tagRow = screen.getByRole("button", { name: /^x/ });
     const dt = makeDataTransfer();
     fireEvent.dragStart(screen.getByRole("option", { name: /Other/ }), {
       dataTransfer: dt,
@@ -916,7 +1059,7 @@ describe("ReferenceManager", () => {
     await user.click(
       await screen.findByText("Zur Elektrodynamik bewegter Körper"),
     );
-    await user.click(screen.getByRole("button", { name: /Rename/ }));
+    await user.click(screen.getByRole("button", { name: "Rename…" }));
     const box = screen.getByLabelText("New citation key");
     await user.clear(box);
     await user.type(box, "einstein1905sr");
@@ -958,11 +1101,11 @@ describe("ReferenceManager", () => {
     await user.click(
       await screen.findByText("Zur Elektrodynamik bewegter Körper"),
     );
-    await user.click(screen.getByRole("button", { name: /Rename/ }));
+    await user.click(screen.getByRole("button", { name: "Rename…" }));
     await user.click(screen.getByText("Untagged one"));
     expect(screen.queryByLabelText("New citation key")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Rename/ }));
+    await user.click(screen.getByRole("button", { name: "Rename…" }));
     expect(screen.getByLabelText("New citation key")).toHaveValue("notag");
   });
 
@@ -997,7 +1140,7 @@ describe("ReferenceManager", () => {
     expect(screen.getByLabelText("Publisher")).toHaveValue("");
   });
 
-  it("Tab from the last field of a reference with no DOI reaches a control the save gives the focus back to", async () => {
+  it("Tab from the last field reaches a control the save gives the focus back to", async () => {
     const user = userEvent.setup();
     renderApp();
     await user.click(await screen.findByText("Untagged one"));
@@ -1015,7 +1158,6 @@ describe("ReferenceManager", () => {
       ),
     ];
     const next = stops[stops.indexOf(fields.at(-1)!) + 1];
-    expect(next).toHaveTextContent("Add a DOI…");
     // The save disables it, and a browser then drops the focus to the page: only a control in the panel's namespace is focused again (see InlineFields).
     expect(next.id).toMatch(/^rm-detail-/);
   });
@@ -1408,8 +1550,10 @@ describe("ReferenceManager", () => {
         expect.objectContaining({ doi: "10.1000/abc;def" }),
         pdf,
       );
-      const { citekey } = await confirmImport.mock.results[0].value;
-      expect(await dir.dirs.get("files")!.text(`${citekey}.pdf`)).toBe(
+      // Saved, then named author-year-title as every file here is (see syncFileNames).
+      const { filename } = await confirmImport.mock.results[0].value;
+      expect(filename).toBe("Doe-2020-Found-by-its-DOI.pdf");
+      expect(await dir.dirs.get("files")!.text(filename)).toBe(
         "%PDF-1.4 found",
       );
     });
@@ -1759,12 +1903,11 @@ describe("ReferenceManager", () => {
       const user = userEvent.setup();
       const { dir } = renderApp();
       await user.click(await screen.findByText("Untagged one"));
-      await user.click(screen.getByRole("button", { name: /Add a DOI/ }));
       await user.type(screen.getByLabelText("DOI"), "10.1000/xyz123{Enter}");
 
       expect(
-        await screen.findByRole("link", { name: "10.1000/xyz123" }),
-      ).toBeInTheDocument();
+        await screen.findByRole("link", { name: "Open DOI" }),
+      ).toHaveAttribute("href", "https://doi.org/10.1000/xyz123");
       expect(
         await screen.findByDisplayValue("Found by its DOI"),
       ).toBeInTheDocument();
@@ -1780,7 +1923,6 @@ describe("ReferenceManager", () => {
       const user = userEvent.setup();
       const { dir } = renderApp();
       await user.click(await screen.findByText("Untagged one"));
-      await user.click(screen.getByRole("button", { name: /Add a DOI/ }));
       await user.type(
         screen.getByLabelText("DOI"),
         "https://doi.org/10.1002/andp.19053221004{Enter}",
@@ -1792,5 +1934,101 @@ describe("ReferenceManager", () => {
       expect(await dir.text("library.bib")).toBe(LIBRARY);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("a clip from the bookmarklet", () => {
+  it("adds the PDF to the reference already in the library with the page's DOI", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 404 })),
+    );
+    const user = userEvent.setup();
+    const dir = new MemoryDirectoryHandle();
+    dir.put(
+      "library.bib",
+      "@article{smith2020, author = {Smith, John}, title = {Bridges}, year = {2020}, doi = {10.1234/abc}}\n",
+    );
+    const pdf = new File(["%PDF-1.4 bytes"], "abc.pdf", {
+      type: "application/pdf",
+    });
+    const onClipAdded = vi.fn();
+    render(
+      <ReferenceManager
+        store={new FsaBibStore(dir)}
+        onOpen={() => {}}
+        clip={{
+          clip: {
+            url: "https://www.tandfonline.com/doi/pdf/10.1234/abc",
+            title: null,
+            doi: null,
+            authors: [],
+            date: null,
+            journal: null,
+            isPdf: true,
+            pdfNote: null,
+          },
+          pdf,
+        }}
+        onClipAdded={onClipAdded}
+      />,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Add this PDF to @smith2020" }),
+    );
+    expect(
+      await screen.findByText("Added the PDF to @smith2020."),
+    ).toBeInTheDocument();
+    expect(await dir.text("library.bib")).toContain(
+      "file = {files/Smith-2020-Bridges.pdf}",
+    );
+    expect(onClipAdded).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("the bookmarklet's tab", () => {
+  it("shows only Add a reference, not the library behind it, and offers the library after a cancel", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 404 })),
+    );
+    const user = userEvent.setup();
+    const dir = new MemoryDirectoryHandle();
+    dir.put("library.bib", "@misc{old, title = {Already here}}\n");
+    render(
+      <ReferenceManager
+        store={new FsaBibStore(dir)}
+        onOpen={() => {}}
+        clipOnly
+        clip={{
+          clip: {
+            url: "https://journal.example/articles/42",
+            title: "Deep learning for bridges",
+            doi: null,
+            authors: ["Smith, John"],
+            date: "2021",
+            journal: null,
+            isPdf: false,
+            pdfNote: null,
+          },
+          pdf: null,
+        }}
+      />,
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Add from journal.example" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Already here")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
+
+    expect(await screen.findByLabelText("Title")).toHaveValue(
+      "Deep learning for bridges",
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("Nothing was added.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show the library" }));
+    expect(await screen.findByText("Already here")).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 });

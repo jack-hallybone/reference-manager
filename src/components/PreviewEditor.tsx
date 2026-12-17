@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Paperclip, X } from "lucide-react";
 import type { ImportDuplicate, ImportPreview, Library } from "../lib/library";
-import type { EntryMeta } from "../lib/bib-core";
+import type { EntryMeta } from "../lib/bibcore";
 import { describeError } from "../lib/errors";
 import { pickLocalFile } from "../lib/pickLocalFile";
 import { EditFieldsForm } from "./EditFieldsForm";
@@ -46,6 +46,7 @@ export function PreviewEditor({
   onViewExisting,
   attachable = false,
   fileHint,
+  onAttachToExisting,
 }: {
   library: Library;
   initial: ImportPreview;
@@ -58,6 +59,8 @@ export function PreviewEditor({
   attachable?: boolean;
   /** Shown with the File field: By DOI's link to the article, where its PDF can be downloaded. */
   fileHint?: ReactNode;
+  /** Where the reference is already in the library but this brings its file (the bookmarklet on the PDF of a reference added by DOI): adds the file to that reference instead. */
+  onAttachToExisting?: (citekey: string, file: File) => Promise<void>;
 }) {
   const [pending, setPending] = useState<{
     meta: EntryMeta | null;
@@ -114,6 +117,28 @@ export function PreviewEditor({
     );
   }
 
+  const attachTarget =
+    onAttachToExisting &&
+    file &&
+    duplicate?.source === "metadata" &&
+    duplicate.citekey &&
+    !attachment
+      ? duplicate.citekey
+      : null;
+
+  async function attachToExisting() {
+    if (!attachTarget || !file || !onAttachToExisting) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onAttachToExisting(attachTarget, file);
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function confirm() {
     if (!pending.meta || duplicate || attachmentBlocks) return;
     setBusy(true);
@@ -135,6 +160,20 @@ export function PreviewEditor({
             A DOI was found but its metadata could not be fetched.
           </p>
         )}
+        {initial.enrichment === "page" && (
+          <p className="panel text-sm text-muted">
+            No DOI on this page, so these details are the page’s own. Check them
+            before adding.
+          </p>
+        )}
+        {file && !attachable && (
+          <p className="text-sm">
+            PDF: <span className="text-muted">{file.name}</span>{" "}
+            <span className="text-xs text-muted">
+              {formatFileSize(file.size)}
+            </span>
+          </p>
+        )}
         {initial.enrichment === "no-doi" && (
           <p className="panel text-sm text-muted">
             No DOI found; using the file name as a title.
@@ -144,6 +183,11 @@ export function PreviewEditor({
           <DuplicateWarning
             duplicate={duplicate}
             onViewExisting={onViewExisting}
+            attach={
+              attachTarget
+                ? { busy, onClick: () => void attachToExisting() }
+                : undefined
+            }
           />
         )}
         <EditFieldsForm
@@ -235,13 +279,29 @@ interface Attachment {
 function DuplicateWarning({
   duplicate,
   onViewExisting,
+  attach,
 }: {
   duplicate: ImportDuplicate;
   onViewExisting?: (citekey: string) => void;
+  /** Offered when this brings a file for the existing reference. */
+  attach?: { busy: boolean; onClick: () => void };
 }) {
   return (
     <div className="panel warning stack xxs">
-      <p className="text-sm">Looks like a duplicate: {duplicate.reason}.</p>
+      <p className="text-sm">
+        {attach ? "Already in the library" : "Looks like a duplicate"}:{" "}
+        {duplicate.reason}.
+      </p>
+      {attach && (
+        <button
+          type="button"
+          className="primary compact"
+          disabled={attach.busy}
+          onClick={attach.onClick}
+        >
+          Add this PDF to @{duplicate.citekey}
+        </button>
+      )}
       {duplicate.citekey && onViewExisting && (
         <button
           type="button"

@@ -1,4 +1,4 @@
-// The canonical version of this file is pdf-annotator/scripts/license-check.mjs; every other project published at jack-hallybone.github.io holds a read-only copy at the same path. Change the canonical version only, then copy it by hand over every copy; a copy is never changed on its own, so suggest the change for the canonical version, which decides.
+// Fails verify when an installed package's licence is not one this all-rights-reserved project can ship with.
 
 import { readFileSync } from "node:fs";
 import process from "node:process";
@@ -20,10 +20,9 @@ const ALLOWED = new Set([
   "Zlib",
 ]);
 
-// Knowingly accepted copyleft exceptions, by project: the citation engine the reference manager and the Word add-in share (reference-manager/bib-core/src/csl-engine.mjs). Pinned by version, so an upgrade is reviewed again, and by project, so no other project inherits them.
+// Knowingly accepted copyleft exceptions: the citation engine (src/bibcore/csl-engine.mjs). Pinned by version, so an upgrade is reviewed again.
 const EXCEPTIONS = new Map([
   ["reference-manager", ["bibliojson@4.0.4", "citeproc@2.4.63"]],
-  ["word-bibtex-citation-addin", ["bibliojson@4.0.4", "citeproc@2.4.63"]],
 ]);
 
 // "A OR B" needs one allowed side and "A AND B" needs both; anything else (WITH, nested brackets, no licence at all) fails closed.

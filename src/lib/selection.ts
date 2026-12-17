@@ -1,5 +1,5 @@
 import type { ReferenceEntry } from "./entry";
-import { tagWithin } from "./bib-core";
+import { tagWithin } from "./bibcore";
 
 /** A tag selection needs every one of its tags (or a descendant of it). */
 export type Selection =
@@ -21,7 +21,19 @@ export function matchesSelection(
   }
 }
 
+/** Case and accents don't count, on either side: "schrodinger" finds Schrödinger, as "o" in the list's typeahead reaches Ó. */
 export function matchesSearch(entry: ReferenceEntry, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  return !needle || entry.searchText.includes(needle);
+  return searchFilter(query)(entry);
+}
+
+/** matchesSearch for one query and many entries: the query is folded once, not once per entry. */
+export function searchFilter(
+  query: string,
+): (entry: ReferenceEntry) => boolean {
+  const needle = query
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+  return (entry) => !needle || entry.searchText.includes(needle);
 }

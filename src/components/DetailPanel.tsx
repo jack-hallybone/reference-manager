@@ -8,7 +8,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Library } from "../lib/library";
+import {
+  expectedFileNames,
+  hasExpectedName,
+  type FileRenameResult,
+  type Library,
+} from "../lib/library";
 import type { ReferenceEntry } from "../lib/entry";
 import {
   applyEdits,
@@ -19,11 +24,13 @@ import {
   editableValue,
   fileNameOf,
   isProseField,
+  makeCitekey,
   type EditableField,
   type EntryMeta,
-} from "../lib/bib-core";
+} from "../lib/bibcore";
 import { describeError } from "../lib/errors";
 import { orderFields } from "../lib/fieldOrder";
+import { fieldLabel } from "../lib/fieldLabel";
 import {
   pickAndAttachFile,
   refreshReferenceFromDoi,
@@ -220,21 +227,14 @@ function SingleEntryPanel({
     }
   }
 
-  /** The DOI as it would be written, or why it can't be: one another entry already has would stop the whole library opening. */
-  function checkDoi(raw: string): DoiCheck {
-    const result = applyEdits(
-      entryToMeta(entry),
-      { doi: raw },
-      { deriveCitekey: false },
-    );
-    if (result.errors.length) return { error: result.errors[0] };
-    const doi = result.meta?.doi;
-    if (!doi) return { error: "Enter a DOI, such as 10.1000/xyz123." };
+  const primaryFile = entry.file;
+
+  /** Why `doi` can't be saved on this entry, or null: one another entry already has would stop the whole library opening. */
+  function checkDoi(doi: string): string | null {
     const holder = library
       .getSnapshot()
       .entries.find((e) => e.citekey !== entry.citekey && e.doi === doi);
-    if (holder) return { error: `@${holder.citekey} already has this DOI.` };
-    return { doi, unchanged: result.edited.length === 0 };
+    return holder ? `@${holder.citekey} already has this DOI.` : null;
   }
 
   return (
@@ -243,14 +243,18 @@ function SingleEntryPanel({
       aria-label={`Details for ${entry.citekey}`}
     >
       <div className="rm-pane-header">
-        <ReferenceActions entries={[entry]} onMessage={onMessage} />
+        <ReferenceActions
+          entries={[entry]}
+          onMessage={onMessage}
+          onOpen={primaryFile ? () => onOpenFile(primaryFile) : undefined}
+        />
       </div>
       <div className="rm-detail-body stack">
         {/* One grid, so every row's name sits in the same column: the bibliographic fields, then the DOI, Add a field, and the citation key and web address, which have controls of their own. */}
         <div className="rm-field-grid">
           <InlineFields
-            // Remounts (fresh local state) whenever the selected entry's text changes, by this app or by another tool that leaves modificationdate alone, so a field never shows, and on blur writes back, a value the file no longer holds.
-            key={`${entry.citekey}:${entry.raw.raw}`}
+            // Remounts for another entry; for a change to this one (a save here, or library.bib edited elsewhere) it keeps what's being typed and takes the file's value for every other field.
+            key={`fields:${entry.citekey}`}
             entry={entry}
             library={library}
             busy={busy}
@@ -260,44 +264,13 @@ function SingleEntryPanel({
             onMessage={onMessage}
             added={added}
             focusAfterSaveRef={focusAfterSave}
+            checkDoi={checkDoi}
+            onDoiSaved={() =>
+              void runShared(
+                refreshReferenceFromDoi(library, entry.citekey, onMessage),
+              )
+            }
           />
-
-          <div className="rm-field-row">
-            <span className="field-label">DOI</span>
-            <DoiControl
-              // Fresh local state whenever the saved DOI changes, here or in another tool.
-              key={`${entry.citekey}:${entry.doi ?? ""}`}
-              doi={entry.doi}
-              busy={busy}
-              checkDoi={checkDoi}
-              onSave={(doi) =>
-                run(async () => {
-                  await library.applyEditedFields(
-                    entry.citekey,
-                    { ...entryToMeta(entry), doi },
-                    ["doi"],
-                  );
-                  try {
-                    const changed = await library.refreshFromDoi(entry.citekey);
-                    onMessage(
-                      `Saved the DOI and refreshed ${changed.length} field(s) from it.`,
-                      "success",
-                    );
-                  } catch (error) {
-                    onMessage(
-                      `Saved the DOI, but could not refresh from it: ${describeError(error)}`,
-                      "warning",
-                    );
-                  }
-                }, "Could not save the DOI")
-              }
-              onRefresh={() =>
-                void runShared(
-                  refreshReferenceFromDoi(library, entry.citekey, onMessage),
-                )
-              }
-            />
-          </div>
 
           <AddFieldRow
             // Emptied whenever another entry is shown, as the rows above are.
@@ -319,6 +292,7 @@ function SingleEntryPanel({
               // Closed, holding this entry's own key, whenever another entry is shown.
               key={entry.citekey}
               citekey={entry.citekey}
+              suggested={makeCitekey(entry)}
               busy={busy}
               onRename={(next) =>
                 run(async () => {
@@ -328,21 +302,6 @@ function SingleEntryPanel({
               }
             />
           </div>
-
-          {entry.url && (
-            <div className="rm-field-row">
-              <span className="field-label">URL</span>
-              <a
-                href={entry.url}
-                target="_blank"
-                rel="noreferrer"
-                className="truncate"
-                title={entry.url}
-              >
-                {entry.url}
-              </a>
-            </div>
-          )}
         </div>
 
         <TagEditor
@@ -393,8 +352,8 @@ function initialFieldValues(
   return values;
 }
 
-// Each already has a place of its own in the panel (the DOI's row, with Refresh; keywords' Tags editor); a field row for it would duplicate that or, for keywords, bypass the Tags editor's own validation.
-const HANDLED_ELSEWHERE = ["doi", "keywords"];
+// Keywords have the Tags editor; a field row for them would bypass its validation.
+const HANDLED_ELSEWHERE = ["keywords"];
 const HANDLED_ELSEWHERE_SET = new Set(HANDLED_ELSEWHERE);
 
 /** The bibliographic fields, as rows of the panel's grid (see FieldRows), inline-editable and saved on blur (no edit mode, no Save button); always shows title/author/journal/year, even blank — see HANDLED_ELSEWHERE for what's left out. */
@@ -408,6 +367,8 @@ function InlineFields({
   onMessage,
   added,
   focusAfterSaveRef,
+  checkDoi,
+  onDoiSaved,
 }: {
   entry: ReferenceEntry;
   library: Library;
@@ -420,6 +381,10 @@ function InlineFields({
   added: string[];
   /** The id of the control to focus once the save in progress has remounted this form. */
   focusAfterSaveRef: RefObject<string | null>;
+  /** Why a DOI can't be saved here (another entry has it), or null. */
+  checkDoi: (doi: string) => string | null;
+  /** A new DOI was saved: refresh the entry's other fields from it. */
+  onDoiSaved: () => void;
 }) {
   const base = entryToMeta(entry);
   const fields = orderFields(
@@ -431,6 +396,41 @@ function InlineFields({
     initialFieldValues(base, fields),
   );
   const [errors, setErrors] = useState<Record<string, string | null>>({});
+  /** Fields typed in and not yet saved; they keep their text when the entry changes underneath them. */
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
+  const markDirty = (name: string, on: boolean) =>
+    setDirty((d) => {
+      if (d.has(name) === on) return d;
+      const next = new Set(d);
+      if (on) next.add(name);
+      else next.delete(name);
+      return next;
+    });
+  /** A field being typed in whose saved value changed elsewhere meanwhile, with that value, so the person knows saving theirs replaces it. */
+  const [changedElsewhere, setChangedElsewhere] = useState<
+    Record<string, string>
+  >({});
+  const [shownRaw, setShownRaw] = useState(entry.raw.raw);
+  const [shownBase, setShownBase] = useState(base);
+
+  // The entry's text changed (a save here, or another tool or person through a synced folder): take the file's value for every field not being typed in, and flag one that is but changed too.
+  if (entry.raw.raw !== shownRaw) {
+    const next = initialFieldValues(base, fields);
+    const before = initialFieldValues(shownBase, fields);
+    const elsewhere: Record<string, string> = { ...changedElsewhere };
+    for (const name of dirty) {
+      if (name in values) next[name] = values[name];
+      if (
+        next[name] !== undefined &&
+        before[name] !== editableValue(base[name], name)
+      )
+        elsewhere[name] = editableValue(base[name], name);
+    }
+    setShownRaw(entry.raw.raw);
+    setShownBase(base);
+    setValues(next);
+    setChangedElsewhere(elsewhere);
+  }
 
   // After every render, since a save's remount and a newly added field both leave a focus to put back once nothing is disabled.
   useEffect(() => {
@@ -451,6 +451,8 @@ function InlineFields({
   async function commit(name: string, raw: string, refocusId: string | null) {
     // Untouched: the box still holds what it was rendered with, so leaving it writes nothing and refuses nothing; compared with the stored value instead, one the box shows differently (a soft hyphen as a space, say) would be rewritten as shown.
     if (raw === editableValue(base[name], name)) {
+      markDirty(name, false);
+      setChangedElsewhere(({ [name]: _gone, ...rest }) => rest);
       setErrors((e) => ({ ...e, [name]: null }));
       return;
     }
@@ -459,22 +461,74 @@ function InlineFields({
       setErrors((e) => ({ ...e, [name]: result.errors[0] }));
       return;
     }
+    const newDoi = name === "doi" ? (result.meta?.doi ?? null) : null;
+    const doiProblem = newDoi && checkDoi(newDoi);
+    if (doiProblem) {
+      setErrors((e) => ({ ...e, [name]: doiProblem }));
+      return;
+    }
     setErrors((e) => ({ ...e, [name]: null }));
     if (!result.meta || result.edited.length === 0) return;
     focusAfterSaveRef.current = refocusId;
+    // No longer a draft: the reload this save ends with shows the value as the file now holds it.
+    markDirty(name, false);
+    setChangedElsewhere(({ [name]: _gone, ...rest }) => rest);
     setBusy(true);
     try {
-      await library.applyEditedFields(
+      const files = await library.applyEditedFields(
         entry.citekey,
         result.meta,
         result.edited,
       );
       onSaved(entry.citekey, name);
+      reportRenamed(files, onMessage);
+      if (newDoi) onDoiSaved();
     } catch (error) {
+      // Still a draft: keep the text, so the person can try again.
+      markDirty(name, true);
+      setValues((v) => ({ ...v, [name]: raw }));
       onMessage(`Could not save ${name}: ${describeError(error)}`, "danger");
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Open for a field holding a link (the DOI through doi.org), and Refresh for the DOI; from the saved value, not the box, so Open goes where the file says. */
+  function fieldActions(name: string) {
+    const href =
+      name === "doi"
+        ? entry.doi && `https://doi.org/${entry.doi}`
+        : webLink(base[name]);
+    if (!href && name !== "doi") return undefined;
+    return (
+      <>
+        {href && (
+          <a
+            className="button-look icon-center rm-field-action"
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={`Open ${href}`}
+            aria-label={`Open ${fieldLabel(name)}`}
+          >
+            <ExternalLink size={14} aria-hidden="true" />
+          </a>
+        )}
+        {name === "doi" && entry.doi && (
+          <button
+            type="button"
+            id="rm-detail--doi-refresh"
+            className="icon-center rm-field-action"
+            disabled={busy}
+            title="Refresh the other fields from the DOI"
+            aria-label="Refresh from DOI"
+            onClick={onDoiSaved}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+          </button>
+        )}
+      </>
+    );
   }
 
   return (
@@ -486,17 +540,24 @@ function InlineFields({
           id={`rm-detail-${field.name}`}
           value={values[field.name] ?? ""}
           error={errors[field.name]}
+          notice={
+            field.name in changedElsewhere
+              ? `Changed elsewhere to “${changedElsewhere[field.name] || "(empty)"}” while you were typing. Yours replaces it when you leave the box.`
+              : null
+          }
           saved={
             savedField?.citekey === entry.citekey &&
             savedField.name === field.name
           }
           disabled={busy}
-          onChange={(value) =>
-            setValues((v) => ({ ...v, [field.name]: value }))
-          }
+          onChange={(value) => {
+            markDirty(field.name, true);
+            setValues((v) => ({ ...v, [field.name]: value }));
+          }}
           onCommit={(value, next) =>
             void commit(field.name, value, fieldIdOf(next))
           }
+          actions={fieldActions(field.name)}
         />
       ))}
     </>
@@ -523,7 +584,7 @@ function TagEditor({
 
   function submit() {
     const tag = draft.trim();
-    if (!tag || checkTag(tag)) return;
+    if (busy || !tag || checkTag(tag)) return;
     onAdd(tag);
     setDraft("");
     // Chain-adding several tags shouldn't need a click back into the box between each one.
@@ -544,7 +605,7 @@ function TagEditor({
               disabled={busy}
               onClick={() => onRemove(tag)}
             >
-              <X size={10} />
+              <X size={12} />
             </button>
           </span>
         ))}
@@ -556,7 +617,9 @@ function TagEditor({
           list="rm-tag-suggestions"
           placeholder="phd/chapter2"
           value={draft}
-          disabled={busy}
+          // Read-only, not disabled, while a tag saves: a disabled box loses the focus, so the next tag would need a click back into it.
+          readOnly={busy}
+          aria-busy={busy}
           aria-invalid={problem ? "true" : "false"}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -616,6 +679,21 @@ function FileSection({
       );
   }
 
+  const wanted = expectedFileNames(entry);
+  const misnamed = (path: string, i: number) => {
+    const name = fileNameOf(path);
+    return name !== null && !hasExpectedName(name, wanted[i]);
+  };
+
+  async function renameToMatch() {
+    setBusy(true);
+    try {
+      reportRenamed(await library.syncFileNames(entry.citekey), onMessage);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="stack xxs">
       <span className="field-label">Files</span>
@@ -660,6 +738,18 @@ function FileSection({
                     <span className="text-muted text-xs"> · primary</span>
                   )}
                 </span>
+                {misnamed(f.path, i) && (
+                  <button
+                    type="button"
+                    className="icon-button ghost xs"
+                    aria-label={`Rename ${name} to ${wanted[i]}`}
+                    title={`Rename to ${wanted[i]}`}
+                    disabled={busy}
+                    onClick={() => void renameToMatch()}
+                  >
+                    <RefreshCw size={14} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="icon-button ghost xs"
@@ -708,36 +798,51 @@ function FileSection({
 
 function RenameControl({
   citekey,
+  suggested,
   busy,
   onRename,
 }: {
   citekey: string;
+  /** The key the entry's author, year and title make now. Never applied by itself, since documents cite the current key: offered when it differs. */
+  suggested: string;
   busy: boolean;
   onRename: (next: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState(citekey);
   if (!open) {
-    // The key with the value column to itself, shown whole, and Rename… under it, as the DOI's buttons sit under the DOI.
+    // The key, shown whole, with a Rename button beside it as a link field's Open sits beside its box.
     return (
-      <>
+      <div className="rm-field-control">
         <span
-          className="text-sm text-mono"
+          className="text-sm text-mono grow"
           style={{ overflowWrap: "anywhere" }}
         >
           @{citekey}
         </span>
-        <div className="row xs">
+        {suggested && suggested !== citekey && (
           <button
             type="button"
-            className="compact"
+            className="icon-center rm-field-action"
             disabled={busy}
-            onClick={() => setOpen(true)}
+            title={`Update to @${suggested} to match the author, year and title. Documents that cite @${citekey} will need updating.`}
+            aria-label={`Update the citation key to ${suggested}`}
+            onClick={() => onRename(suggested)}
           >
-            <Pencil size={14} aria-hidden="true" /> Rename…
+            <RefreshCw size={14} aria-hidden="true" />
           </button>
-        </div>
-      </>
+        )}
+        <button
+          type="button"
+          className="icon-center rm-field-action"
+          disabled={busy}
+          title="Rename the citation key"
+          aria-label="Rename…"
+          onClick={() => setOpen(true)}
+        >
+          <Pencil size={14} aria-hidden="true" />
+        </button>
+      </div>
     );
   }
   // The box on a line of its own, its buttons under it: the value column beside the row's name is too narrow for all three.
@@ -770,126 +875,6 @@ function RenameControl({
         </button>
       </div>
     </div>
-  );
-}
-
-type DoiCheck = { doi: string; unchanged: boolean } | { error: string };
-
-/** The entry's DOI, with Refresh, and Add or Change opening an inline editor like RenameControl's; a saved DOI also refreshes the entry from it. */
-function DoiControl({
-  doi,
-  busy,
-  checkDoi,
-  onSave,
-  onRefresh,
-}: {
-  doi: string | null;
-  busy: boolean;
-  checkDoi: (raw: string) => DoiCheck;
-  onSave: (doi: string) => void;
-  onRefresh: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState(doi ?? "");
-  const [error, setError] = useState<string | null>(null);
-
-  function save() {
-    const checked = checkDoi(value);
-    if ("error" in checked) {
-      setError(checked.error);
-      return;
-    }
-    setOpen(false);
-    if (!checked.unchanged) onSave(checked.doi);
-  }
-
-  if (!open) {
-    return (
-      <>
-        {doi && (
-          <a
-            href={`https://doi.org/${doi}`}
-            target="_blank"
-            rel="noreferrer"
-            className="text-sm truncate"
-            title={doi}
-          >
-            {doi}
-          </a>
-        )}
-        <div className="row xs">
-          {doi && (
-            // "Refresh" to the eye, so it fits beside Change… under the DOI it sits by; named in full for a screen reader, as the list's menu names it.
-            <button
-              type="button"
-              id="rm-detail--doi-refresh"
-              className="compact"
-              disabled={busy}
-              aria-label="Refresh from DOI"
-              onClick={onRefresh}
-            >
-              <RefreshCw size={14} aria-hidden="true" /> Refresh
-            </button>
-          )}
-          <button
-            type="button"
-            id="rm-detail--doi-edit"
-            className="compact"
-            disabled={busy}
-            onClick={() => setOpen(true)}
-          >
-            <Pencil size={14} aria-hidden="true" />{" "}
-            {doi ? "Change…" : "Add a DOI…"}
-          </button>
-        </div>
-      </>
-    );
-  }
-  // Laid out as RenameControl's editor is.
-  return (
-    <>
-      <div className="stack xs">
-        <input
-          type="text"
-          value={value}
-          placeholder="10.1000/xyz123"
-          aria-label="DOI"
-          aria-invalid={error ? "true" : "false"}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setError(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              save();
-            }
-          }}
-        />
-        <div className="row xs">
-          <button
-            type="button"
-            className="compact"
-            disabled={busy || !value.trim()}
-            onClick={save}
-          >
-            Save
-          </button>
-          <button
-            type="button"
-            className="ghost compact"
-            onClick={() => {
-              setOpen(false);
-              setValue(doi ?? "");
-              setError(null);
-            }}
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-      {error && <span className="text-xs text-danger">{error}</span>}
-    </>
   );
 }
 
@@ -928,4 +913,30 @@ function entryToMeta(entry: ReferenceEntry): EntryMeta {
           .trim();
   }
   return meta;
+}
+
+/** A value that is a web address, for an Open button beside its field; null for anything else, so a hand-written javascript: or file: value is never linked. */
+function webLink(value: string | null | undefined): string | null {
+  if (!value || !/^https?:\/\//i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Says what renaming an entry's files did, if anything. */
+function reportRenamed(
+  result: FileRenameResult | null,
+  onMessage: (text: string, tone: MessageTone) => void,
+) {
+  if (!result) return;
+  if (result.renamed.length === 1)
+    onMessage(`Renamed the file to ${result.renamed[0].to}.`, "success");
+  else if (result.renamed.length > 1)
+    onMessage(`Renamed ${result.renamed.length} files to match.`, "success");
+  if (result.warning) onMessage(result.warning, "warning");
 }

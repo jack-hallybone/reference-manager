@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBib } from "../src/lib/bib-core";
+import { parseBib } from "../src/lib/bibcore";
 import { toReferenceEntry } from "../src/lib/entry";
 import { computeFileIssues } from "../src/lib/integrity";
 import { buildTagTree, untaggedCount } from "../src/lib/tags";
@@ -137,5 +137,17 @@ describe("selection and search", () => {
     expect(matchesSearch(article, "for the & review")).toBe(true);
     expect(matchesSearch(paper, "neurips")).toBe(true);
     expect(matchesSearch(paper, "müsic")).toBe(false);
+  });
+
+  it("ignores accents on either side, so a name is found however it is typed", () => {
+    const article = entry(
+      String.raw`@article{k, author={Schr{\"o}dinger, Erwin and {\'O} S{\'u}illeabh{\'a}in, Tom{\'a}s}, title={Café society}}`,
+    );
+    expect(matchesSearch(article, "schrodinger")).toBe(true);
+    expect(matchesSearch(article, "Schrödinger")).toBe(true);
+    expect(matchesSearch(article, "suilleabhain")).toBe(true);
+    expect(matchesSearch(article, "café")).toBe(true);
+    expect(matchesSearch(article, "cafe")).toBe(true);
+    expect(matchesSearch(article, "cafes")).toBe(false);
   });
 });
